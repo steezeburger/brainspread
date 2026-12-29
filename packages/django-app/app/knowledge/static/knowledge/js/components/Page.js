@@ -3680,10 +3680,8 @@ const Page = {
         return;
       }
       if (!block) return;
-      // Resume after the save's silent reload so the caret lands in the
-      // fresh block element, not the one the reload is about to replace.
-      await this._submitSchedule(block, scheduledFor, dueTime, reminders);
       this.resumeSurfaceFocus();
+      this._submitSchedule(block, scheduledFor, dueTime, reminders);
     },
 
     onSchedulePopoverCancel() {
@@ -3748,13 +3746,39 @@ const Page = {
           // due date / time meta in sync without a manual
           // collapse-expand.
           this.broadcastBlockChanged(block.uuid);
-          await this.loadPage({ silent: true });
+          this._applyScheduleResult(block, result.data);
         } else {
           this.$parent?.addToast?.("failed to schedule block", "error");
         }
       } catch (err) {
         console.error("scheduleBlock failed:", err);
         this.$parent?.addToast?.("failed to schedule block", "error");
+      }
+    },
+
+    // Patch the due / reminder fields in place rather than reloading the
+    // page, since a reload rebuilds every block and would yank the caret
+    // (and any unsaved keystrokes) out from under someone who went
+    // straight back to typing. Only reload when nobody is editing, so
+    // derived sections like scheduled-for-today still catch up.
+    _applyScheduleResult(block, data) {
+      const fields = [
+        "due_at",
+        "due_date",
+        "due_time",
+        "due_at_has_time",
+        "pending_reminders",
+        "pending_reminder_date",
+        "pending_reminder_time",
+      ];
+      const local = this.getAllBlocks().find((b) => b.uuid === block.uuid);
+      if (local && data) {
+        fields.forEach((key) => {
+          if (key in data) local[key] = data[key];
+        });
+      }
+      if (!this.isEditingBlockOnPage()) {
+        this.loadPage({ silent: true });
       }
     },
 
