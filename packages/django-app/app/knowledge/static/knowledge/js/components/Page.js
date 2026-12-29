@@ -1651,6 +1651,7 @@ const Page = {
     },
 
     openBlockInfoModal(block) {
+      this.captureSurfaceFocus();
       this.blockInfoModalBlock = block;
       this.blockInfoModalOpen = true;
     },
@@ -1658,9 +1659,11 @@ const Page = {
     closeBlockInfoModal() {
       this.blockInfoModalOpen = false;
       this.blockInfoModalBlock = null;
+      this.resumeSurfaceFocus();
     },
 
     openBlockHistoryModal(block) {
+      this.captureSurfaceFocus();
       this.historyModalBlock = block;
       this.historyModalOpen = true;
     },
@@ -1668,6 +1671,7 @@ const Page = {
     closeBlockHistoryModal() {
       this.historyModalOpen = false;
       this.historyModalBlock = null;
+      this.resumeSurfaceFocus();
     },
 
     async onBlockHistoryRestored({ block }) {
@@ -2581,10 +2585,16 @@ const Page = {
       const propertyValueClass = propertyValuesHighlighted
         ? "inline-property-value"
         : "inline-tag-plain";
+      // Both halves are padded chips when highlighted, and that padding
+      // already reads as the gap, so the typed space after `::` only
+      // renders when a half falls back to plain text.
+      const renderSeparator = !(
+        propertyKeysHighlighted && propertyValuesHighlighted
+      );
       propertySegments.forEach(({ key, value, sep }, idx) => {
         const safeKey = this.escapeHtml(key);
         const safeValue = this.escapeHtml(value);
-        const safeSep = sep || "";
+        const safeSep = renderSeparator ? sep || "" : "";
         const href =
           `/knowledge/views/?property_key=${encodeURIComponent(key)}` +
           `&property_value=${encodeURIComponent(value)}`;
@@ -2700,7 +2710,34 @@ const Page = {
       const uuid = event?.detail?.uuid;
       if (!uuid) return;
       const block = this.getAllBlocks().find((b) => b.uuid === uuid);
-      if (block) this.startEditing(block);
+      if (!block) return;
+      this.startEditing(block);
+      const { selectionStart, selectionEnd } = event.detail;
+      if (typeof selectionStart !== "number") return;
+      this.$nextTick(() => {
+        const textarea = document.querySelector(
+          `[data-block-uuid="${uuid}"] textarea`
+        );
+        if (textarea) {
+          textarea.setSelectionRange(
+            selectionStart,
+            typeof selectionEnd === "number" ? selectionEnd : selectionStart
+          );
+        }
+      });
+    },
+
+    // A block-scoped popover or modal (schedule, AI chat, info, history)
+    // takes focus from the textarea the user was typing in. Snapshot it
+    // on open and hand it back on close so they can keep typing.
+    captureSurfaceFocus() {
+      this._surfaceFocus = window.blockFocus?.capture() || null;
+    },
+
+    resumeSurfaceFocus() {
+      const snapshot = this._surfaceFocus;
+      this._surfaceFocus = null;
+      window.blockFocus?.resume(snapshot);
     },
 
     startEditing(block) {
@@ -3444,6 +3481,7 @@ const Page = {
         return;
       }
 
+      this.captureSurfaceFocus();
       this.schedulePopoverBlock = block;
       this.schedulePopoverInitialDate =
         block.due_date || this._defaultScheduleDate();
@@ -3469,7 +3507,7 @@ const Page = {
       return pageDate > todayIso ? pageDate : "";
     },
 
-    onSchedulePopoverSave({ scheduledFor, dueTime, reminders }) {
+    async onSchedulePopoverSave({ scheduledFor, dueTime, reminders }) {
       const bulk = this.schedulePopoverBulk;
       const bulkUuids = this.schedulePopoverBulkUuids;
       const block = this.schedulePopoverBlock;
@@ -3482,7 +3520,10 @@ const Page = {
         return;
       }
       if (!block) return;
-      this._submitSchedule(block, scheduledFor, dueTime, reminders);
+      // Resume after the save's silent reload so the caret lands in the
+      // fresh block element, not the one the reload is about to replace.
+      await this._submitSchedule(block, scheduledFor, dueTime, reminders);
+      this.resumeSurfaceFocus();
     },
 
     onSchedulePopoverCancel() {
@@ -3490,6 +3531,7 @@ const Page = {
       this.schedulePopoverBlock = null;
       this.schedulePopoverBulk = false;
       this.schedulePopoverBulkUuids = [];
+      this.resumeSurfaceFocus();
     },
 
     openBlockChatPopover(block) {
@@ -3498,6 +3540,7 @@ const Page = {
       // background reloads after a write tool fires would otherwise
       // mutate the same object the popover renders.
       if (!block) return;
+      this.captureSurfaceFocus();
       this.blockChatPopoverBlock = {
         uuid: block.uuid,
         content: block.content || "",
@@ -3513,6 +3556,7 @@ const Page = {
     closeBlockChatPopover() {
       this.blockChatPopoverOpen = false;
       this.blockChatPopoverBlock = null;
+      this.resumeSurfaceFocus();
     },
 
     async _submitSchedule(block, scheduledFor, dueTime, reminders) {

@@ -61,9 +61,7 @@ test("issue #240: a cron trigger property keeps its literal stars", () => {
   const html = format("trigger:: schedule cron 0 6 1 * *");
   assert.match(html, /data-property-key="trigger"/);
   assert.match(html, /data-property-value="schedule cron 0 6 1 \* \*"/);
-  assert.ok(
-    html.includes(propertySpans("trigger", " schedule cron 0 6 1 * *"))
-  );
+  assert.ok(html.includes(propertySpans("trigger", "schedule cron 0 6 1 * *")));
   // The old bug: `1 * *` was read as an emphasis span wrapping a
   // single space, swallowing both stars.
   assert.doesNotMatch(html, /markdown-italic/);
@@ -78,9 +76,9 @@ test("a line-start property with a multi-word value becomes one chip", () => {
 test("a second inline property on the same line still splits out", () => {
   const html = format("Ping sweep\ntrigger:: manual\nfor:: 5,10,15");
   assert.match(html, /data-property-key="trigger"/);
-  assert.ok(html.includes(propertySpans("trigger", " manual")));
+  assert.ok(html.includes(propertySpans("trigger", "manual")));
   assert.match(html, /data-property-key="for"/);
-  assert.ok(html.includes(propertySpans("for", " 5,10,15")));
+  assert.ok(html.includes(propertySpans("for", "5,10,15")));
 });
 
 test("a line-start value stops at the next inline key:: token", () => {
@@ -129,27 +127,45 @@ test("a mid-line property needs no space after ::", () => {
   assert.match(html, /buy milk/);
 });
 
-// The value span's visible text echoes whatever whitespace (none, or a
-// space) followed `::` as typed, rather than always normalizing to one
-// or the other — `data-property-key`/`-value` stay trimmed either way
-// since those drive navigation, not display.
-test("the chip preserves a space after :: when one was typed", () => {
+// Highlighted key and value are both padded chips, and that padding
+// already reads as the gap, so the space typed after `::` is dropped
+// from the value span. `data-property-key`/`-value` stay trimmed either
+// way since those drive navigation, not display.
+test("highlighted chips drop the space typed after ::", () => {
   const html = format("priority:: high");
-  assert.ok(html.includes(propertySpans("priority", " high")));
-  assert.ok(!html.includes(propertySpans("priority", "high")));
-});
-
-test("the chip preserves no space after :: when none was typed", () => {
-  const html = format("priority::high");
   assert.ok(html.includes(propertySpans("priority", "high")));
   assert.ok(!html.includes(propertySpans("priority", " high")));
 });
 
-test("a line-start multi-word value keeps its space after ::", () => {
+test("highlighted chips render the same with no space after ::", () => {
+  const html = format("priority::high");
+  assert.ok(html.includes(propertySpans("priority", "high")));
+});
+
+test("a plain value keeps the space typed after ::", () => {
+  sandboxWindow.brainspreadContentHighlighting = {
+    hashtagsEnabled: () => true,
+    propertyKeysEnabled: () => true,
+    propertyValuesEnabled: () => false,
+  };
+  try {
+    const html = format("priority:: high");
+    assert.ok(
+      html.includes(
+        propertySpans("priority", " high", {
+          keyClass: "inline-tag",
+          valueClass: "inline-tag-plain",
+        })
+      )
+    );
+  } finally {
+    delete sandboxWindow.brainspreadContentHighlighting;
+  }
+});
+
+test("a line-start multi-word value renders without the space after ::", () => {
   const html = format("trigger:: schedule cron 0 6 1 * *");
-  assert.ok(
-    html.includes(propertySpans("trigger", " schedule cron 0 6 1 * *"))
-  );
+  assert.ok(html.includes(propertySpans("trigger", "schedule cron 0 6 1 * *")));
 });
 
 // Highlighting is a per-user display setting read from

@@ -1596,6 +1596,12 @@ kbd {
   padding: 0.1rem 0.3rem;
 }
 
+/* The key chip's own padding already separates it from the value, so
+   the value only needs a sliver on its left. */
+.inline-property .inline-property-value {
+  padding-left: 0.15rem;
+}
+
 /* Tag page styling */
 .tag-page-content {
   margin-top: 2rem;
