@@ -392,11 +392,18 @@ const Page = {
         seconds * 1000
       );
     }
+    // beforeunload is the last point the textarea still has focus on
+    // desktop; iOS skips it, so pagehide backs it up.
+    window.addEventListener("beforeunload", this.rememberEditingForReload);
+    window.addEventListener("pagehide", this.rememberEditingForReload);
     // Load page data
     await this.loadPage();
+    this.restoreEditingAfterReload();
   },
 
   beforeUnmount() {
+    window.removeEventListener("beforeunload", this.rememberEditingForReload);
+    window.removeEventListener("pagehide", this.rememberEditingForReload);
     this.cancelMoveTouch();
     // Clean up event listeners
     document.removeEventListener("click", this.handleDocumentClick);
@@ -2864,6 +2871,46 @@ const Page = {
           this.startEditing(block);
         }
       }
+    },
+
+    // A refresh throws away which block was being edited. Stash it per
+    // tab (sessionStorage) on the way out and pick it back up once the
+    // page has loaded, so a reload drops you back where you were typing.
+    editingReloadKey() {
+      return `brainspread:editing:${this.currentDate || this.pageSlug}`;
+    },
+
+    // Only ever writes: by pagehide the textarea may already have lost
+    // focus, and that must not wipe what beforeunload just saved. The
+    // entry is one-shot, consumed by the next load.
+    rememberEditingForReload() {
+      const snapshot = window.blockFocus?.capture();
+      if (!snapshot) return;
+      try {
+        sessionStorage.setItem(
+          this.editingReloadKey(),
+          JSON.stringify(snapshot)
+        );
+      } catch (e) {
+        // Storage can be unavailable (private mode); skip silently.
+      }
+    },
+
+    restoreEditingAfterReload() {
+      let snapshot = null;
+      try {
+        const key = this.editingReloadKey();
+        snapshot = JSON.parse(sessionStorage.getItem(key) || "null");
+        sessionStorage.removeItem(key);
+      } catch (e) {
+        return;
+      }
+      if (!snapshot || this.monitorMode) return;
+      // A deep link to a block wins over where you happened to be typing.
+      if (/^#block-/.test(window.location.hash || "")) return;
+      const active = document.activeElement;
+      if (active && active !== document.body) return;
+      this.$nextTick(() => window.blockFocus?.resume(snapshot));
     },
 
     handleResumeBlockEditing(event) {
