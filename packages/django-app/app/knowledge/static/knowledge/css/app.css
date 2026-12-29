@@ -9440,6 +9440,21 @@ a.hashtag-mention:hover,
   cursor: grab;
 }
 
+/* Holding a bullet on touch picks the block up (see onMoveTouchStart),
+   so the bullet mustn't open the iOS callout or start a text selection,
+   and the page mustn't scroll under the finger mid-drag. */
+.block-bullet[draggable="true"] {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+body.block-touch-dragging {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 /* ---- Monitor mode (?monitor=1) ------------------------------------
  * Read-only wall-display mode for pinning a page (typically the daily
  * note) on a big screen. The Page component polls for fresh data and

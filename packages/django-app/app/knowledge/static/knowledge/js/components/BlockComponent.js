@@ -195,6 +195,10 @@ const BlockComponent = {
       type: Function,
       default: () => () => {},
     },
+    onMoveTouchStart: {
+      type: Function,
+      default: () => () => {},
+    },
     openBlockInfoModal: {
       type: Function,
       default: () => () => {},
@@ -946,6 +950,10 @@ const BlockComponent = {
       }
     },
     // Touch handling methods to distinguish taps from scrolls
+    handleBulletTouchStart(event) {
+      this.handleTouchStart(event);
+      if (this.moveDraggable) this.onMoveTouchStart(this.block, event);
+    },
     handleTouchStart(event) {
       if (event.touches.length === 1) {
         this.touchStartX = event.touches[0].clientX;
@@ -1906,7 +1914,7 @@ const BlockComponent = {
           @dragstart="moveDraggable ? onMoveDragStart(block, $event) : null"
           @dragend="moveDraggable ? onMoveDragEnd() : null"
           @click="selectionMode ? handleSelectToggleClick($event) : (['todo', 'doing', 'done', 'later', 'wontdo'].includes(block.block_type) ? toggleBlockTodo(block) : null)"
-          @touchstart="handleTouchStart"
+          @touchstart="handleBulletTouchStart"
           @touchend="selectionMode ? null : handleTodoTouchEnd($event)"
         >
           <span v-if="block.block_type === 'todo'">☐</span>
@@ -2480,6 +2488,7 @@ const BlockComponent = {
           :onMoveDragOver="onMoveDragOver"
           :onMoveDrop="onMoveDrop"
           :onMoveDragEnd="onMoveDragEnd"
+          :onMoveTouchStart="onMoveTouchStart"
           :openBlockInfoModal="openBlockInfoModal"
           :openBlockHistoryModal="openBlockHistoryModal"
           :onBlockPaste="onBlockPaste"

@@ -397,6 +397,7 @@ const Page = {
   },
 
   beforeUnmount() {
+    this.cancelMoveTouch();
     // Clean up event listeners
     document.removeEventListener("click", this.handleDocumentClick);
     window.removeEventListener("blur", this.handleWindowBlur);
@@ -1939,6 +1940,165 @@ const Page = {
     onMoveDragEnd() {
       this.blockDrag = null;
       this.blockDropTarget = null;
+    },
+
+    // ── Touch drag (hold the bullet) ────────────────────────────────
+    // HTML5 drag events never fire on touch, so on phones a ~400ms hold
+    // on the bullet picks the block up instead. It then runs through the
+    // same onMoveDragOver / onMoveDrop logic as a mouse drag, with the
+    // row under the finger standing in for the drag event's target.
+
+    onMoveTouchStart(block, event) {
+      if (this.monitorMode || event.touches.length !== 1) return;
+      this.cancelMoveTouch();
+      const touch = event.touches[0];
+      const state = {
+        block,
+        startX: touch.clientX,
+        startY: touch.clientY,
+        x: touch.clientX,
+        y: touch.clientY,
+        dragging: false,
+        row: null,
+        scrollFrame: null,
+        timer: setTimeout(() => this._beginMoveTouchDrag(), 400),
+      };
+      state.onMove = (e) => this._onMoveTouchMove(e);
+      state.onEnd = (e) => this._onMoveTouchEnd(e);
+      // Capture phase so a finished drag can swallow the touchend before
+      // the bullet sees it and treats the hold as a tap (todo toggle).
+      document.addEventListener("touchmove", state.onMove, {
+        passive: false,
+        capture: true,
+      });
+      document.addEventListener("touchend", state.onEnd, { capture: true });
+      document.addEventListener("touchcancel", state.onEnd, {
+        capture: true,
+      });
+      this._moveTouch = state;
+    },
+
+    _beginMoveTouchDrag() {
+      const state = this._moveTouch;
+      if (!state) return;
+      state.dragging = true;
+      this.onMoveDragStart(state.block, {});
+      navigator.vibrate?.(15);
+      document.body.classList.add("block-touch-dragging");
+      this._autoScrollMoveTouch();
+    },
+
+    _onMoveTouchMove(event) {
+      const state = this._moveTouch;
+      if (!state) return;
+      const touch = event.touches[0];
+      state.x = touch.clientX;
+      state.y = touch.clientY;
+      if (!state.dragging) {
+        // Moving before the hold fires means the user is scrolling.
+        const moved =
+          Math.abs(state.x - state.startX) > 10 ||
+          Math.abs(state.y - state.startY) > 10;
+        if (moved) this.cancelMoveTouch();
+        return;
+      }
+      event.preventDefault();
+      this._updateMoveTouchTarget();
+    },
+
+    _updateMoveTouchTarget() {
+      const state = this._moveTouch;
+      const row = document
+        .elementFromPoint(state.x, state.y)
+        ?.closest?.("[data-block-uuid] .block");
+      const uuid = row
+        ?.closest("[data-block-uuid]")
+        ?.getAttribute("data-block-uuid");
+      const target = uuid
+        ? this.getAllBlocks().find((b) => b.uuid === uuid)
+        : null;
+      if (!target) {
+        state.row = null;
+        this.blockDropTarget = null;
+        return;
+      }
+      state.row = { el: row, block: target };
+      this.onMoveDragOver(target, this._moveTouchEvent(row, state.y));
+    },
+
+    _moveTouchEvent(row, clientY) {
+      return {
+        currentTarget: row,
+        clientY,
+        preventDefault() {},
+        stopPropagation() {},
+      };
+    },
+
+    async _onMoveTouchEnd(event) {
+      const state = this._moveTouch;
+      if (!state) return;
+      const { dragging, row, y } = state;
+      this.cancelMoveTouch({ keepDrag: dragging });
+      if (!dragging) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (row && this.blockDrag) {
+        await this.onMoveDrop(row.block, this._moveTouchEvent(row.el, y));
+      }
+      this.onMoveDragEnd();
+    },
+
+    // Scroll whatever is scrolling the page while the finger sits near
+    // the top or bottom edge, so a block can travel past the viewport.
+    _autoScrollMoveTouch() {
+      const state = this._moveTouch;
+      if (!state?.dragging) return;
+      const edge = 60;
+      const speed =
+        state.y < edge ? -12 : state.y > window.innerHeight - edge ? 12 : 0;
+      if (speed) {
+        const scroller = this._scrollParent(state.row?.el || this.$el);
+        scroller.scrollBy(0, speed);
+        this._updateMoveTouchTarget();
+      }
+      state.scrollFrame = requestAnimationFrame(() =>
+        this._autoScrollMoveTouch()
+      );
+    },
+
+    _scrollParent(el) {
+      let node = el?.parentElement;
+      while (node && node !== document.body) {
+        const { overflowY } = getComputedStyle(node);
+        if (
+          (overflowY === "auto" || overflowY === "scroll") &&
+          node.scrollHeight > node.clientHeight
+        ) {
+          return node;
+        }
+        node = node.parentElement;
+      }
+      return document.scrollingElement || document.documentElement;
+    },
+
+    cancelMoveTouch({ keepDrag = false } = {}) {
+      const state = this._moveTouch;
+      if (!state) return;
+      clearTimeout(state.timer);
+      if (state.scrollFrame) cancelAnimationFrame(state.scrollFrame);
+      document.removeEventListener("touchmove", state.onMove, {
+        capture: true,
+      });
+      document.removeEventListener("touchend", state.onEnd, {
+        capture: true,
+      });
+      document.removeEventListener("touchcancel", state.onEnd, {
+        capture: true,
+      });
+      document.body.classList.remove("block-touch-dragging");
+      this._moveTouch = null;
+      if (state.dragging && !keepDrag) this.onMoveDragEnd();
     },
 
     _dropForbidden(block) {
@@ -5320,6 +5480,7 @@ const Page = {
                 :onMoveDragOver="onMoveDragOver"
                 :onMoveDrop="onMoveDrop"
                 :onMoveDragEnd="onMoveDragEnd"
+                :onMoveTouchStart="onMoveTouchStart"
                 :openBlockInfoModal="openBlockInfoModal"
                 :openBlockHistoryModal="openBlockHistoryModal"
                 :onBlockPaste="onBlockPaste"
