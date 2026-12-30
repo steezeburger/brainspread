@@ -275,6 +275,7 @@ const BlockComponent = {
       showContextMenu: false,
       contextMenuPosition: { x: 0, y: 0 },
       contextMenuFocusedIndex: -1,
+      contextMenuTypeahead: "",
       // Touch tracking for distinguishing taps from scrolls
       touchStartX: null,
       touchStartY: null,
@@ -660,6 +661,7 @@ const BlockComponent = {
         });
       } else {
         this.contextMenuFocusedIndex = -1;
+        this.resetContextMenuTypeahead();
       }
     },
     // For unarchived embeds, block.content holds the raw URL (paste
@@ -1193,9 +1195,59 @@ const BlockComponent = {
       }
     },
 
+    resetContextMenuTypeahead() {
+      clearTimeout(this._contextMenuTypeaheadTimer);
+      this._contextMenuTypeaheadTimer = null;
+      this.contextMenuTypeahead = "";
+    },
+
+    // Type-to-select (#256): letters jump to the first item starting
+    // with what's been typed, more letters narrow, backspace undoes, and
+    // the buffer clears after a pause. Returns true when it handled the key.
+    handleContextMenuTypeahead(event, items) {
+      if (event.metaKey || event.ctrlKey || event.altKey) return false;
+      const typeahead = window.menuTypeahead;
+      if (!typeahead) return false;
+      let query = this.contextMenuTypeahead;
+      if (event.key === "Backspace") {
+        if (!query) return false;
+        query = query.slice(0, -1);
+      } else if (event.key === " ") {
+        // Space still activates the focused item unless we're mid-word
+        // ("move t…").
+        if (!query) return false;
+        query += " ";
+      } else if (event.key.length === 1) {
+        query += event.key.toLowerCase();
+      } else {
+        return false;
+      }
+      event.preventDefault();
+      this.contextMenuTypeahead = query;
+      clearTimeout(this._contextMenuTypeaheadTimer);
+      this._contextMenuTypeaheadTimer = setTimeout(
+        () => this.resetContextMenuTypeahead(),
+        typeahead.RESET_MS
+      );
+      if (!query) return true;
+      const labels = items.map((item) =>
+        typeahead.normalizeLabel(
+          item.querySelector("span:last-child")?.textContent || item.textContent
+        )
+      );
+      const index = typeahead.findMatch(
+        labels,
+        query,
+        this.contextMenuFocusedIndex
+      );
+      if (index >= 0) this.focusContextMenuItem(index);
+      return true;
+    },
+
     handleContextMenuKeydown(event) {
       const items = this.getContextMenuItems();
       if (!items.length) return;
+      if (this.handleContextMenuTypeahead(event, items)) return;
 
       switch (event.key) {
         case "ArrowDown":
@@ -2549,6 +2601,7 @@ const BlockComponent = {
             <span>delete {{ selectedBlockCount }} selected</span>
           </button>
         </template>
+        <div v-if="contextMenuTypeahead" class="context-menu-typeahead" aria-live="polite">{{ contextMenuTypeahead }}</div>
       </div>
       
       <!-- Recursively render children -->

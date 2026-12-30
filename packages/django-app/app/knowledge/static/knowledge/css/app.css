@@ -2508,6 +2508,19 @@ kbd {
   font-size: 0.8rem;
 }
 
+/* What's been typed for type-to-select; pinned to the bottom of the
+ * menu so the items above don't shift while typing. */
+.context-menu-typeahead {
+  position: sticky;
+  bottom: 0;
+  padding: 2px 8px;
+  border-top: 1px solid var(--border-secondary);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 0.85em;
+  white-space: pre;
+}
+
 .context-menu-separator {
   height: 1px;
   background: var(--border-secondary);
