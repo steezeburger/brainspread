@@ -1603,8 +1603,12 @@ kbd {
   padding-right: 0;
 }
 
+/* A transparent border the same width as the key chip's keeps both
+   halves the same height, so the tint doesn't step in at the seam. */
 .inline-property .inline-property-value {
   padding-left: 0;
+  border: 1px solid transparent;
+  border-left: 0;
 }
 
 /* Tag page styling */
