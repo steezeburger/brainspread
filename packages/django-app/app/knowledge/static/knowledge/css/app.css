@@ -1596,9 +1596,9 @@ kbd {
   padding: 0.1rem 0.3rem;
 }
 
-/* Key and value sit flush. The default padding on both sides of the
-   seam adds up to about a monospace character, which reads as a space
-   after `::`, so the color change alone marks the boundary. */
+/* The default padding on both sides of the seam adds up to about a
+   monospace character, which reads as a space after `::`. Keep just a
+   couple of pixels before the value. */
 .inline-property .inline-tag {
   padding-right: 0;
 }
@@ -1606,7 +1606,7 @@ kbd {
 /* A transparent border the same width as the key chip's keeps both
    halves the same height, so the tint doesn't step in at the seam. */
 .inline-property .inline-property-value {
-  padding-left: 0;
+  padding-left: 2px;
   border: 1px solid transparent;
   border-left: 0;
 }
