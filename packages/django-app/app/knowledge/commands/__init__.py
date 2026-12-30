@@ -75,6 +75,7 @@ from .set_page_favorited_command import SetPageFavoritedCommand
 from .set_saved_view_archived_command import SetSavedViewArchivedCommand
 from .set_saved_view_pinned_command import SetSavedViewPinnedCommand
 from .share_page_command import SharePageCommand
+from .shift_block_command import ShiftBlockCommand
 from .snooze_block_command import SnoozeBlockCommand
 from .sync_block_tags_command import SyncBlockTagsCommand
 from .tag_blocks_command import TagBlocksCommand, UntagBlocksCommand
