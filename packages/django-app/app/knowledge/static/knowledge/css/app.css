@@ -1613,11 +1613,12 @@ kbd {
 
 /* Chips in block text are taller than the 24px line once vertical
    padding is added, so chips on consecutive lines overlapped and merged
-   into one shape. Without it they fit the line with a small gap. */
+   into one shape. A pixel under the text gives descenders (the g in
+   gf::) room and still leaves a 1px gap between lines. */
 .block-content-display .inline-tag,
 .block-content-display .inline-property-value {
   padding-top: 0;
-  padding-bottom: 0;
+  padding-bottom: 1px;
 }
 
 /* Tag page styling */
