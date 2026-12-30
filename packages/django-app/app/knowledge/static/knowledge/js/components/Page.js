@@ -1661,7 +1661,7 @@ const Page = {
     },
 
     openBlockInfoModal(block) {
-      this.captureSurfaceFocus();
+      this.captureSurfaceFocus(block);
       this.blockInfoModalBlock = block;
       this.blockInfoModalOpen = true;
     },
@@ -1673,7 +1673,7 @@ const Page = {
     },
 
     openBlockHistoryModal(block) {
-      this.captureSurfaceFocus();
+      this.captureSurfaceFocus(block);
       this.historyModalBlock = block;
       this.historyModalOpen = true;
     },
@@ -2969,9 +2969,17 @@ const Page = {
 
     // A block-scoped popover or modal (schedule, AI chat, info, history)
     // takes focus from the textarea the user was typing in. Snapshot it
-    // on open and hand it back on close so they can keep typing.
-    captureSurfaceFocus() {
-      this._surfaceFocus = window.blockFocus?.capture() || null;
+    // on open and hand it back on close so they can keep typing. Opened
+    // from the context menu or a button there's no textarea to snapshot,
+    // so fall back to the block itself: closing still lands you in it
+    // instead of leaving nothing selected.
+    captureSurfaceFocus(block) {
+      const snapshot = window.blockFocus?.capture() || null;
+      if (block?.uuid && snapshot?.uuid !== block.uuid) {
+        this._surfaceFocus = { uuid: block.uuid };
+        return;
+      }
+      this._surfaceFocus = snapshot;
     },
 
     resumeSurfaceFocus() {
@@ -3322,6 +3330,47 @@ const Page = {
         event.preventDefault();
         this.duplicateBlock(block);
       }
+      this.resumeBlockNavigationFromArrow(event);
+    },
+
+    // Plain up/down with nothing focused (e.g. after a modal closed or a
+    // click on empty space) picks block navigation back up: the block you
+    // were last in, else the first block going down or the last going up.
+    // Focus parked on a block's non-text bits (the ⋮ button, the display
+    // element) enters that block instead.
+    resumeBlockNavigationFromArrow(event) {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      if (event.defaultPrevented) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+        return;
+      }
+      if (this.monitorMode || this.selectionAnchorUuid) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const active = document.activeElement;
+      let focusedUuid = null;
+      if (active && active !== document.body) {
+        const tag = active.tagName;
+        if (
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          active.isContentEditable
+        ) {
+          return;
+        }
+        focusedUuid = active
+          .closest?.("[data-block-uuid]")
+          ?.getAttribute("data-block-uuid");
+        if (!focusedUuid) return;
+      }
+      const blocks = this.getAllBlocks();
+      if (!blocks.length) return;
+      const target =
+        (focusedUuid && blocks.find((b) => b.uuid === focusedUuid)) ||
+        blocks.find((b) => b.uuid === this.lastEditingBlockUuid) ||
+        (event.key === "ArrowDown" ? blocks[0] : blocks[blocks.length - 1]);
+      event.preventDefault();
+      this.startEditing(target);
     },
 
     findFocusedOrLastEditingBlock() {
@@ -3721,7 +3770,7 @@ const Page = {
         return;
       }
 
-      this.captureSurfaceFocus();
+      this.captureSurfaceFocus(block);
       this.schedulePopoverBlock = block;
       this.schedulePopoverInitialDate =
         block.due_date || this._defaultScheduleDate();
@@ -3778,7 +3827,7 @@ const Page = {
       // background reloads after a write tool fires would otherwise
       // mutate the same object the popover renders.
       if (!block) return;
-      this.captureSurfaceFocus();
+      this.captureSurfaceFocus(block);
       this.blockChatPopoverBlock = {
         uuid: block.uuid,
         content: block.content || "",
