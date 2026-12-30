@@ -1600,11 +1600,11 @@ kbd {
    seam adds up to about a monospace character, which reads as a space
    after `::`, so the color change alone marks the boundary. */
 .inline-property .inline-tag {
-  padding-right: 0.1rem;
+  padding-right: 0;
 }
 
 .inline-property .inline-property-value {
-  padding-left: 0.1rem;
+  padding-left: 0;
 }
 
 /* Tag page styling */
