@@ -2208,6 +2208,13 @@ kbd {
   padding: 2px;
 }
 
+.tag-suggestions.tag-suggestions-above {
+  top: auto;
+  bottom: 100%;
+  margin-top: 0;
+  margin-bottom: 2px;
+}
+
 .tag-suggestion-item {
   display: flex;
   align-items: baseline;
