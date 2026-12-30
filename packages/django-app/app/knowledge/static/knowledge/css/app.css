@@ -1611,6 +1611,15 @@ kbd {
   border-left: 0;
 }
 
+/* Chips in block text are taller than the 24px line once vertical
+   padding is added, so chips on consecutive lines overlapped and merged
+   into one shape. Without it they fit the line with a small gap. */
+.block-content-display .inline-tag,
+.block-content-display .inline-property-value {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
 /* Tag page styling */
 .tag-page-content {
   margin-top: 2rem;
