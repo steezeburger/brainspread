@@ -156,3 +156,46 @@ test("Enter on an alert dialog confirms it", () => {
   assert.equal(resolved, undefined);
   assert.equal(ctx.queue.length, 0);
 });
+
+test("Enter on a focused button leaves it to the button", () => {
+  let resolved = "unset";
+  const ctx = makeContext([
+    {
+      id: 1,
+      kind: "confirm",
+      opts: { destructive: true },
+      resolve: (v) => (resolved = v),
+    },
+  ]);
+  const event = {
+    key: "Enter",
+    target: { tagName: "BUTTON" },
+    preventDefault: () => {
+      throw new Error("should not be called");
+    },
+    stopPropagation: () => {},
+  };
+
+  ctx.onEscapeCapture.call(ctx, event);
+
+  assert.equal(resolved, "unset");
+  assert.equal(ctx.queue.length, 1);
+});
+
+test("Enter with focus off the buttons still confirms", () => {
+  let resolved = "unset";
+  const ctx = makeContext([
+    { id: 1, kind: "confirm", opts: {}, resolve: (v) => (resolved = v) },
+  ]);
+  const event = {
+    key: "Enter",
+    target: { tagName: "DIV" },
+    preventDefault: () => {},
+    stopPropagation: () => {},
+  };
+
+  ctx.onEscapeCapture.call(ctx, event);
+
+  assert.equal(resolved, true);
+  assert.equal(ctx.queue.length, 0);
+});

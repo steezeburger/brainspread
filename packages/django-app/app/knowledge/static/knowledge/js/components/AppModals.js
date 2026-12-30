@@ -609,6 +609,10 @@ window.AppModals = {
         return;
       }
       if (event.key === "Enter") {
+        // Enter on a focused button presses that button, natively. Without
+        // this, tabbing to cancel and hitting Enter still confirmed, which
+        // for a delete dialog meant deleting.
+        if (event.target?.tagName === "BUTTON") return;
         // Don't intercept Enter inside multiline inputs. The current
         // prompt input is single-line so Enter == submit.
         if (top.kind === "confirm") {
