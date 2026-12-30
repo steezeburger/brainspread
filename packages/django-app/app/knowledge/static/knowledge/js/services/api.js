@@ -285,6 +285,13 @@ class ApiService {
     });
   }
 
+  async shiftBlock(blockUuid, direction) {
+    return await this.request("/knowledge/api/blocks/shift/", {
+      method: "POST",
+      body: JSON.stringify({ block: blockUuid, direction }),
+    });
+  }
+
   async deleteBlock(blockUuid) {
     return await this.request("/knowledge/api/blocks/delete/", {
       method: "DELETE",

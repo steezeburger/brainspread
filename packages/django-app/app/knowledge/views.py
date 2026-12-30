@@ -67,6 +67,7 @@ from knowledge.commands import (
     SetSavedViewArchivedCommand,
     SetSavedViewPinnedCommand,
     SharePageCommand,
+    ShiftBlockCommand,
     ToggleBlockTodoCommand,
     UpdateBlockCommand,
     UpdateCustomVariableCommand,
@@ -141,6 +142,7 @@ from knowledge.forms import (
     SetSavedViewArchivedForm,
     SetSavedViewPinnedForm,
     SharePageForm,
+    ShiftBlockForm,
     ToggleBlockTodoForm,
     UpdateBlockForm,
     UpdateCustomVariableForm,
@@ -1344,6 +1346,44 @@ def duplicate_block(request):
             "errors": {"non_field_errors": [str(e)]},
         }
         return Response(response, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def shift_block(request):
+    """Move a block one slot up or down among its siblings.
+
+    Accepts: {"block": "<uuid>", "direction": "up" | "down"}
+    Returns the sibling group's resulting [{"uuid", "order"}].
+    """
+    try:
+        data = request.data.copy()
+        data["user"] = request.user.id
+
+        form = ShiftBlockForm(data)
+
+        if form.is_valid():
+            siblings = ShiftBlockCommand(form).execute()
+            return Response(
+                {"success": True, "data": {"siblings": siblings}, "errors": None}
+            )
+        else:
+            return Response(
+                {"success": False, "data": None, "errors": form.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    except ValidationError as e:
+        return Response(
+            {"success": False, "data": None, "errors": {"non_field_errors": [str(e)]}},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    except Exception as e:
+        return Response(
+            {"success": False, "data": None, "errors": {"non_field_errors": [str(e)]}},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
 
 
 @api_view(["PUT"])

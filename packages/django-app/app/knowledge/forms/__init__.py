@@ -73,6 +73,7 @@ from .set_page_favorited_form import SetPageFavoritedForm
 from .set_saved_view_archived_form import SetSavedViewArchivedForm
 from .set_saved_view_pinned_form import SetSavedViewPinnedForm
 from .share_page_form import SharePageForm
+from .shift_block_form import ShiftBlockForm
 from .snooze_block_form import SnoozeBlockForm
 from .sync_block_tags_form import SyncBlockTagsForm
 from .tag_blocks_form import TagBlocksForm, UntagBlocksForm

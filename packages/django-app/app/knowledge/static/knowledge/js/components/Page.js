@@ -1489,78 +1489,77 @@ const Page = {
       }
     },
 
-    async moveBlockUp(block) {
-      const siblings = block.parent ? block.parent.children : this.directBlocks;
-      const currentIndex = siblings.findIndex((b) => b.uuid === block.uuid);
-
-      // Can't move up if already at the top
-      if (currentIndex <= 0) return;
-
-      try {
-        // Save current content first
-        await this.updateBlock(block, block.content, true);
-
-        // Get the block above this one
-        const blockAbove = siblings[currentIndex - 1];
-
-        // Swap their orders
-        const tempOrder = block.order;
-        block.order = blockAbove.order;
-        blockAbove.order = tempOrder;
-
-        const result = await window.apiService.reorderBlocks([
-          { uuid: block.uuid, order: block.order },
-          { uuid: blockAbove.uuid, order: blockAbove.order },
-        ]);
-
-        if (!result.success) throw new Error("reorder failed");
-
-        // Update local state - re-sort siblings
-        siblings.sort((a, b) => a.order - b.order);
-
-        // Refresh page data without unmounting blocks (preserves focus)
-        await this.loadPage({ silent: true });
-      } catch (error) {
-        console.error("failed to move block up:", error);
-        this.toastBlockError(error, "failed to move block up");
-      }
+    moveBlockUp(block) {
+      this.shiftBlock(block, "up");
     },
 
-    async moveBlockDown(block) {
+    moveBlockDown(block) {
+      this.shiftBlock(block, "down");
+    },
+
+    // Alt+Shift+Up/Down. The local reorder is applied immediately so
+    // moves feel instant, then the server move is queued behind any
+    // in-flight ones. The server takes a relative step and renumbers
+    // the whole sibling group under a lock, so repeated or overlapping
+    // moves can't leave duplicate or gapped orders (issue #176).
+    shiftBlock(block, direction) {
+      if (this.monitorMode) return;
       const siblings = block.parent ? block.parent.children : this.directBlocks;
-      const currentIndex = siblings.findIndex((b) => b.uuid === block.uuid);
+      const index = siblings.findIndex((b) => b.uuid === block.uuid);
+      const target = direction === "up" ? index - 1 : index + 1;
+      if (index < 0 || target < 0 || target >= siblings.length) return;
 
-      // Can't move down if already at the bottom
-      if (currentIndex >= siblings.length - 1) return;
+      siblings.splice(index, 1);
+      siblings.splice(target, 0, block);
+      siblings.forEach((b, i) => {
+        b.order = i;
+      });
 
-      try {
-        // Save current content first
-        await this.updateBlock(block, block.content, true);
+      this._shiftQueueDepth = (this._shiftQueueDepth || 0) + 1;
+      this._shiftQueue = (this._shiftQueue || Promise.resolve())
+        .then(async () => {
+          await this.updateBlock(block, block.content, true);
+          const result = await window.apiService.shiftBlock(
+            block.uuid,
+            direction
+          );
+          if (!result.success) throw new Error("move failed");
+          this._shiftServerOrders = result.data.siblings;
+        })
+        .catch((error) => {
+          console.error(`failed to move block ${direction}:`, error);
+          this._shiftNeedsResync = true;
+          this.toastBlockError(error, `failed to move block ${direction}`);
+        })
+        .finally(() => {
+          this._shiftQueueDepth -= 1;
+          if (this._shiftQueueDepth === 0) this.settleBlockShifts();
+        });
+    },
 
-        // Get the block below this one
-        const blockBelow = siblings[currentIndex + 1];
-
-        // Swap their orders
-        const tempOrder = block.order;
-        block.order = blockBelow.order;
-        blockBelow.order = tempOrder;
-
-        const result = await window.apiService.reorderBlocks([
-          { uuid: block.uuid, order: block.order },
-          { uuid: blockBelow.uuid, order: blockBelow.order },
-        ]);
-
-        if (!result.success) throw new Error("reorder failed");
-
-        // Update local state - re-sort siblings
-        siblings.sort((a, b) => a.order - b.order);
-
-        // Refresh page data without unmounting blocks (preserves focus)
+    // Once the queue drains, adopt the server's numbering (it may have
+    // healed duplicates the local copy still has), or reload if a move
+    // failed and local state can't be trusted.
+    async settleBlockShifts() {
+      const serverOrders = this._shiftServerOrders;
+      const needsResync = this._shiftNeedsResync;
+      this._shiftServerOrders = null;
+      this._shiftNeedsResync = false;
+      if (needsResync) {
         await this.loadPage({ silent: true });
-      } catch (error) {
-        console.error("failed to move block down:", error);
-        this.toastBlockError(error, "failed to move block down");
+        return;
       }
+      if (!serverOrders || serverOrders.length === 0) return;
+      const orderByUuid = new Map(serverOrders.map((s) => [s.uuid, s.order]));
+      const member = this.getAllBlocks().find((b) => orderByUuid.has(b.uuid));
+      if (!member) return;
+      const siblings = member.parent
+        ? member.parent.children
+        : this.directBlocks;
+      siblings.forEach((b) => {
+        if (orderByUuid.has(b.uuid)) b.order = orderByUuid.get(b.uuid);
+      });
+      siblings.sort((a, b) => a.order - b.order);
     },
 
     async runAutomation(block) {

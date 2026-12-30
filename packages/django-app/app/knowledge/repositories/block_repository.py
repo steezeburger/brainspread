@@ -746,6 +746,22 @@ class BlockRepository(BaseRepository):
         )
 
     @classmethod
+    def get_sibling_group_for_update(cls, block: Block) -> List[Block]:
+        """Every block in ``block``'s sibling group (including itself),
+        row-locked — call inside a transaction. Child groups follow the
+        renderer and match by parent with no page filter; root groups
+        are the page's parentless blocks. Rows are locked in id order so
+        concurrent callers on the same group can't deadlock; callers
+        sort by SIBLING_SORT_FIELDS themselves once the locks are held,
+        since values read under the lock may postdate the query's sort."""
+        queryset = cls.get_queryset()
+        if block.parent_id is not None:
+            queryset = queryset.filter(parent_id=block.parent_id)
+        else:
+            queryset = queryset.filter(page_id=block.page_id, parent__isnull=True)
+        return list(queryset.select_for_update().order_by("id"))
+
+    @classmethod
     def persist_block_orders(cls, blocks: List[Block]) -> None:
         """Persist in-memory ``order`` values in batches. Only ``order``
         is written, so ``modified_at`` doesn't churn. Unlike
