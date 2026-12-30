@@ -1959,8 +1959,14 @@ const Page = {
       if (this.monitorMode || event.touches.length !== 1) return;
       this.cancelMoveTouch();
       const touch = event.touches[0];
+      // The bullet swells over the hold so you can see it's about to
+      // grab, instead of guessing when the 400ms is up.
+      const bullet = event.currentTarget;
+      bullet?.classList?.add("block-bullet-holding");
       const state = {
         block,
+        bullet,
+        ghost: null,
         startX: touch.clientX,
         startY: touch.clientY,
         x: touch.clientX,
@@ -1989,10 +1995,32 @@ const Page = {
       const state = this._moveTouch;
       if (!state) return;
       state.dragging = true;
+      state.bullet?.classList?.remove("block-bullet-holding");
       this.onMoveDragStart(state.block, {});
       navigator.vibrate?.(15);
       document.body.classList.add("block-touch-dragging");
+      state.ghost = this._createMoveTouchGhost(state.block);
+      this._positionMoveTouchGhost();
       this._autoScrollMoveTouch();
+    },
+
+    // A chip with the block's first line rides just above the finger,
+    // since the finger itself covers the row being dragged.
+    _createMoveTouchGhost(block) {
+      const ghost = document.createElement("div");
+      ghost.className = "block-touch-ghost";
+      const firstLine = (block.content || "").split("\n")[0].trim();
+      const count = this.blockDrag?.uuids?.size || 1;
+      ghost.textContent =
+        count > 1 ? `${count} blocks` : firstLine.slice(0, 60) || "block";
+      document.body.appendChild(ghost);
+      return ghost;
+    },
+
+    _positionMoveTouchGhost() {
+      const state = this._moveTouch;
+      if (!state?.ghost) return;
+      state.ghost.style.transform = `translate(${state.x + 12}px, ${state.y - 44}px)`;
     },
 
     _onMoveTouchMove(event) {
@@ -2010,6 +2038,7 @@ const Page = {
         return;
       }
       event.preventDefault();
+      this._positionMoveTouchGhost();
       this._updateMoveTouchTarget();
     },
 
@@ -2104,6 +2133,8 @@ const Page = {
         capture: true,
       });
       document.body.classList.remove("block-touch-dragging");
+      state.bullet?.classList?.remove("block-bullet-holding");
+      state.ghost?.remove();
       this._moveTouch = null;
       if (state.dragging && !keepDrag) this.onMoveDragEnd();
     },
@@ -5547,6 +5578,7 @@ const Page = {
                 :openMoveUnderPicker="openMoveUnderPicker"
                 :moveDraggable="true"
                 :moveDropTarget="blockDropTarget"
+                :moveDrag="blockDrag"
                 :onMoveDragStart="onMoveDragStart"
                 :onMoveDragOver="onMoveDragOver"
                 :onMoveDrop="onMoveDrop"

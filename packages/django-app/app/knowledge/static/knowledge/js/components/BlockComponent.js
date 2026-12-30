@@ -179,6 +179,10 @@ const BlockComponent = {
       type: Object,
       default: null,
     },
+    moveDrag: {
+      type: Object,
+      default: null,
+    },
     onMoveDragStart: {
       type: Function,
       default: () => () => {},
@@ -411,6 +415,9 @@ const BlockComponent = {
     },
     hasChildren() {
       return this.block.children?.length > 0;
+    },
+    isBeingMoved() {
+      return !!this.moveDrag?.uuids?.has(this.block.uuid);
     },
     moveDropZone() {
       // 'before' | 'after' | 'child' when a live block drag hovers
@@ -1882,7 +1889,7 @@ const BlockComponent = {
   },
   template: `
     <div class="block-wrapper" :class="{ 'child-block': block.parent, 'in-context': blockInContext, 'selected': blockSelected, 'in-selection-mode': selectionMode }" :data-block-uuid="block.uuid" @dragover="handleBlockDragOver" @drop="handleBlockDrop">
-      <div class="block" :class="{ 'has-children': hasChildren, 'is-collapsed': hasChildren && isCollapsed, 'block-drop-before': moveDropZone === 'before', 'block-drop-after': moveDropZone === 'after', 'block-drop-child': moveDropZone === 'child' }" @click="handleRowClick($event)" @dragover="moveDraggable ? onMoveDragOver(block, $event) : null" @drop="moveDraggable ? onMoveDrop(block, $event) : null">
+      <div class="block" :class="{ 'has-children': hasChildren, 'is-collapsed': hasChildren && isCollapsed, 'block-drop-before': moveDropZone === 'before', 'block-drop-after': moveDropZone === 'after', 'block-drop-child': moveDropZone === 'child', 'block-being-moved': isBeingMoved }" @click="handleRowClick($event)" @dragover="moveDraggable ? onMoveDragOver(block, $event) : null" @drop="moveDraggable ? onMoveDrop(block, $event) : null">
         <button
           v-if="selectionMode"
           type="button"
@@ -2484,6 +2491,7 @@ const BlockComponent = {
           :openMoveUnderPicker="openMoveUnderPicker"
           :moveDraggable="moveDraggable"
           :moveDropTarget="moveDropTarget"
+          :moveDrag="moveDrag"
           :onMoveDragStart="onMoveDragStart"
           :onMoveDragOver="onMoveDragOver"
           :onMoveDrop="onMoveDrop"

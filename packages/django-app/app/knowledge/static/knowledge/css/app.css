@@ -9468,6 +9468,41 @@ a.hashtag-mention:hover,
   user-select: none;
 }
 
+/* The block being dragged stays in place, faded and outlined, so it's
+   clear what's moving and where it came from. */
+.block.block-being-moved {
+  opacity: 0.45;
+  outline: 2px dashed var(--border-primary);
+  outline-offset: -2px;
+}
+
+/* Touch hold feedback: the bullet grows over the 400ms hold and
+   snaps back if the touch turns into a scroll. */
+.block-bullet.block-bullet-holding {
+  transform: scale(1.6);
+  transition: transform 0.4s ease-out;
+}
+
+.block-touch-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 10000;
+  max-width: 70vw;
+  padding: 0.25rem 0.5rem;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  border: 2px solid var(--border-primary);
+  border-radius: 0;
+  box-shadow: 4px 4px 0 var(--border-primary);
+  font-family: inherit;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
 body.block-touch-dragging {
   touch-action: none;
   -webkit-user-select: none;
