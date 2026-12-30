@@ -41,6 +41,7 @@ from knowledge.commands import (
 from knowledge.commands.list_overdue_blocks_command import ListOverdueBlocksCommand
 from knowledge.commands.list_scheduled_blocks_command import ListScheduledBlocksCommand
 from knowledge.commands.move_block_to_daily_command import MoveBlockToDailyCommand
+from knowledge.commands.move_block_to_page_command import MoveBlockToPageCommand
 from knowledge.commands.search_pages_command import SearchPagesCommand
 from knowledge.commands.set_block_completed_at_command import (
     SetBlockCompletedAtCommand,
@@ -60,6 +61,7 @@ from knowledge.forms.list_automations_form import ListAutomationsForm
 from knowledge.forms.list_overdue_blocks_form import ListOverdueBlocksForm
 from knowledge.forms.list_scheduled_blocks_form import ListScheduledBlocksForm
 from knowledge.forms.move_block_to_daily_form import MoveBlockToDailyForm
+from knowledge.forms.move_block_to_page_form import MoveBlockToPageForm
 from knowledge.forms.run_automation_form import RunAutomationForm
 from knowledge.forms.run_query_form import RunQueryForm
 from knowledge.forms.search_pages_form import SearchPagesForm
@@ -377,6 +379,70 @@ def _move_block_to_daily(ctx: ToolContext, args: dict[str, Any]) -> dict[str, An
         "message": result["message"],
         "block": result["block"],
         "target_page": result["target_page"],
+        "affected_page_uuids": sorted(affected),
+    }
+
+
+def _move_block_to_page(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    block_uuid = (args.get("block_uuid") or "").strip()
+    if not block_uuid:
+        raise ToolError("block_uuid is required")
+    block = BlockRepository.get_by_uuid(block_uuid, user=ctx.user)
+    if not block:
+        raise ToolError(f"no block found with uuid {block_uuid}")
+
+    page_slug = (args.get("page_slug") or "").strip()
+    page_uuid = (args.get("page_uuid") or "").strip()
+    parent_uuid = (args.get("parent_block_uuid") or "").strip()
+    if page_slug and page_uuid:
+        raise ToolError("pass page_slug or page_uuid, not both")
+    if not (page_slug or page_uuid or parent_uuid):
+        raise ToolError("page_slug, page_uuid, or parent_block_uuid is required")
+
+    target_page = None
+    if page_slug:
+        target_page = PageRepository.get_by_slug(page_slug, user=ctx.user)
+        if not target_page:
+            raise ToolError(f"no page found with slug {page_slug}")
+    elif page_uuid:
+        target_page = PageRepository.get_by_uuid(page_uuid, user=ctx.user)
+        if not target_page:
+            raise ToolError(f"no page found with uuid {page_uuid}")
+
+    parent = None
+    if parent_uuid:
+        parent = BlockRepository.get_by_uuid(parent_uuid, user=ctx.user)
+        if not parent:
+            raise ToolError(f"parent block {parent_uuid} not found")
+
+    source_page_uuid = str(block.page.uuid) if block.page else None
+    descendant_count = len(BlockRepository.get_block_descendants(block))
+
+    data: dict[str, Any] = {"user": ctx.user.id, "block": str(block.uuid)}
+    if target_page is not None:
+        data["target_page"] = str(target_page.uuid)
+    if parent is not None:
+        data["target_parent"] = str(parent.uuid)
+
+    form = MoveBlockToPageForm(data=data)
+    if not form.is_valid():
+        raise ToolError(_form_errors_to_str(form))
+    try:
+        result = MoveBlockToPageCommand(form).execute()
+    except ValidationError as e:
+        raise ToolError("; ".join(e.messages)) from e
+
+    affected = {result["target_page"]["uuid"]}
+    if source_page_uuid:
+        affected.add(source_page_uuid)
+    return {
+        "moved": result["moved"],
+        "message": result["message"],
+        "block": result["block"],
+        "target_page": result["target_page"],
+        "parent_block_uuid": result["block"]["parent_block_uuid"],
+        "order": result["block"]["order"],
+        "moved_descendant_count": descendant_count if result["moved"] else 0,
         "affected_page_uuids": sorted(affected),
     }
 
@@ -790,6 +856,38 @@ REGISTRY = ToolRegistry(
                 "required": ["block_uuid"],
             },
             handler=_move_block_to_daily,
+        ),
+        Tool(
+            name="move_block_to_page",
+            description=(
+                "Move a block, with all its children, to another page."
+                " Use for 'move these notes onto the brainspread page' or"
+                " 'file this under the Ideas block on project-x'. Target"
+                " the page by page_slug or page_uuid (find it with"
+                " search_pages). Pass parent_block_uuid to nest the block"
+                " as the last child of a block on that page; without it"
+                " the block lands at the bottom of the page root. Only"
+                " parent_block_uuid is enough, its page is used. Never"
+                " creates pages: create_page first if needed, or use"
+                " move_block_to_daily to move onto a daily that may not"
+                " exist yet (daily slugs are YYYY-MM-DD)."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "block_uuid": {"type": "string"},
+                    "page_slug": {"type": "string"},
+                    "page_uuid": {"type": "string"},
+                    "parent_block_uuid": {
+                        "type": "string",
+                        "description": (
+                            "Optional block on the target page to nest" " under."
+                        ),
+                    },
+                },
+                "required": ["block_uuid"],
+            },
+            handler=_move_block_to_page,
         ),
         Tool(
             name="run_query",

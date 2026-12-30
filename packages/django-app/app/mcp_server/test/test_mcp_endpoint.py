@@ -96,6 +96,7 @@ class MCPEndpointTestCase(TestCase):
                 "get_page",
                 "get_current_time",
                 "move_block_to_daily",
+                "move_block_to_page",
                 "run_query",
                 "search_pages",
                 "toggle_todo",
@@ -849,6 +850,186 @@ class MCPEndpointTestCase(TestCase):
         self.assertFalse(response.json()["result"]["isError"])
         block.refresh_from_db()
         self.assertEqual(block.page.slug, self.user.today().isoformat())
+
+    # --- move_block_to_page ------------------------------------------
+
+    def _move_to_page(self, arguments: dict) -> dict:
+        response = self.client.post(
+            "/api/mcp/", _tool_call("move_block_to_page", arguments), format="json"
+        )
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    def test_move_block_to_page_by_slug(self):
+        source = PageFactory(user=self.user, slug="daily-ish", title="Source")
+        target = PageFactory(user=self.user, slug="brainspread", title="Brainspread")
+        BlockFactory(user=self.user, page=target, order=1)
+        block = BlockFactory(user=self.user, page=source, content="note")
+
+        body = self._move_to_page(
+            {"block_uuid": str(block.uuid), "page_slug": "brainspread"}
+        )
+        self.assertFalse(body["result"]["isError"], body)
+        payload = _content_json(body)
+
+        block.refresh_from_db()
+        self.assertEqual(block.page_id, target.id)
+        self.assertIsNone(block.parent_id)
+        self.assertEqual(block.order, 2)
+        self.assertTrue(payload["moved"])
+        self.assertEqual(payload["target_page"]["uuid"], str(target.uuid))
+        self.assertIsNone(payload["parent_block_uuid"])
+        self.assertEqual(payload["order"], 2)
+        self.assertSetEqual(
+            set(payload["affected_page_uuids"]), {str(source.uuid), str(target.uuid)}
+        )
+
+    def test_move_block_to_page_by_uuid(self):
+        source = PageFactory(user=self.user)
+        target = PageFactory(user=self.user)
+        block = BlockFactory(user=self.user, page=source)
+
+        body = self._move_to_page(
+            {"block_uuid": str(block.uuid), "page_uuid": str(target.uuid)}
+        )
+        self.assertFalse(body["result"]["isError"], body)
+        block.refresh_from_db()
+        self.assertEqual(block.page_id, target.id)
+
+    def test_move_block_to_page_nests_under_parent(self):
+        source = PageFactory(user=self.user)
+        target = PageFactory(user=self.user, slug="project-x")
+        parent = BlockFactory(user=self.user, page=target, content="Ideas")
+        BlockFactory(user=self.user, page=target, parent=parent, order=1)
+        block = BlockFactory(user=self.user, page=source)
+
+        body = self._move_to_page(
+            {
+                "block_uuid": str(block.uuid),
+                "page_slug": "project-x",
+                "parent_block_uuid": str(parent.uuid),
+            }
+        )
+        self.assertFalse(body["result"]["isError"], body)
+        payload = _content_json(body)
+        block.refresh_from_db()
+        self.assertEqual(block.page_id, target.id)
+        self.assertEqual(block.parent_id, parent.id)
+        self.assertEqual(block.order, 2)
+        self.assertEqual(payload["parent_block_uuid"], str(parent.uuid))
+
+    def test_move_block_to_page_parent_only_uses_parents_page(self):
+        source = PageFactory(user=self.user)
+        target = PageFactory(user=self.user)
+        parent = BlockFactory(user=self.user, page=target)
+        block = BlockFactory(user=self.user, page=source)
+
+        body = self._move_to_page(
+            {"block_uuid": str(block.uuid), "parent_block_uuid": str(parent.uuid)}
+        )
+        self.assertFalse(body["result"]["isError"], body)
+        block.refresh_from_db()
+        self.assertEqual(block.page_id, target.id)
+        self.assertEqual(block.parent_id, parent.id)
+
+    def test_move_block_to_page_rejects_parent_on_other_page(self):
+        source = PageFactory(user=self.user)
+        target = PageFactory(user=self.user, slug="tgt")
+        elsewhere = PageFactory(user=self.user)
+        parent = BlockFactory(user=self.user, page=elsewhere)
+        block = BlockFactory(user=self.user, page=source)
+
+        body = self._move_to_page(
+            {
+                "block_uuid": str(block.uuid),
+                "page_slug": "tgt",
+                "parent_block_uuid": str(parent.uuid),
+            }
+        )
+        self.assertTrue(body["result"]["isError"])
+        block.refresh_from_db()
+        self.assertEqual(block.page_id, source.id)
+
+    def test_move_block_to_page_brings_children(self):
+        source = PageFactory(user=self.user)
+        target = PageFactory(user=self.user, slug="dest")
+        block = BlockFactory(user=self.user, page=source)
+        child = BlockFactory(user=self.user, page=source, parent=block)
+        grandchild = BlockFactory(user=self.user, page=source, parent=child)
+
+        body = self._move_to_page({"block_uuid": str(block.uuid), "page_slug": "dest"})
+        self.assertFalse(body["result"]["isError"], body)
+        self.assertEqual(_content_json(body)["moved_descendant_count"], 2)
+        for b in (child, grandchild):
+            b.refresh_from_db()
+            self.assertEqual(b.page_id, target.id)
+        child.refresh_from_db()
+        self.assertEqual(child.parent_id, block.id)
+
+    def test_move_block_to_page_rejects_nesting_under_own_child(self):
+        page = PageFactory(user=self.user)
+        block = BlockFactory(user=self.user, page=page)
+        child = BlockFactory(user=self.user, page=page, parent=block)
+
+        body = self._move_to_page(
+            {"block_uuid": str(block.uuid), "parent_block_uuid": str(child.uuid)}
+        )
+        self.assertTrue(body["result"]["isError"])
+        block.refresh_from_db()
+        self.assertIsNone(block.parent_id)
+
+    def test_move_block_to_page_rejects_other_users_block(self):
+        other = UserFactory(email="mcp-other-move@example.com")
+        other_block = BlockFactory(user=other, page=PageFactory(user=other))
+        PageFactory(user=self.user, slug="mine")
+
+        body = self._move_to_page(
+            {"block_uuid": str(other_block.uuid), "page_slug": "mine"}
+        )
+        self.assertTrue(body["result"]["isError"])
+        other_block.refresh_from_db()
+        self.assertEqual(other_block.page.user_id, other.id)
+
+    def test_move_block_to_page_rejects_other_users_page(self):
+        other = UserFactory(email="mcp-other-page@example.com")
+        other_page = PageFactory(user=other, slug="theirs")
+        source = PageFactory(user=self.user)
+        block = BlockFactory(user=self.user, page=source)
+
+        for args in (
+            {"page_slug": "theirs"},
+            {"page_uuid": str(other_page.uuid)},
+        ):
+            body = self._move_to_page({"block_uuid": str(block.uuid), **args})
+            self.assertTrue(body["result"]["isError"], args)
+        block.refresh_from_db()
+        self.assertEqual(block.page_id, source.id)
+
+    def test_move_block_to_page_rejects_other_users_parent(self):
+        other = UserFactory(email="mcp-other-parent@example.com")
+        other_parent = BlockFactory(user=other, page=PageFactory(user=other))
+        source = PageFactory(user=self.user)
+        block = BlockFactory(user=self.user, page=source)
+
+        body = self._move_to_page(
+            {"block_uuid": str(block.uuid), "parent_block_uuid": str(other_parent.uuid)}
+        )
+        self.assertTrue(body["result"]["isError"])
+        block.refresh_from_db()
+        self.assertEqual(block.page_id, source.id)
+
+    def test_move_block_to_page_missing_page(self):
+        block = BlockFactory(user=self.user, page=PageFactory(user=self.user))
+        body = self._move_to_page(
+            {"block_uuid": str(block.uuid), "page_slug": "does-not-exist"}
+        )
+        self.assertTrue(body["result"]["isError"])
+        self.assertIn("does-not-exist", body["result"]["content"][0]["text"])
+
+    def test_move_block_to_page_requires_a_target(self):
+        block = BlockFactory(user=self.user, page=PageFactory(user=self.user))
+        body = self._move_to_page({"block_uuid": str(block.uuid)})
+        self.assertTrue(body["result"]["isError"])
 
     # --- relative-date parsing ---------------------------------------
 
