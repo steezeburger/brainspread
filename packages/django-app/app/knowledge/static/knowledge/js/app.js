@@ -321,6 +321,7 @@ const KnowledgeApp = createApp({
 
     // Theme and settings methods
     openSettings(activeTab = "general") {
+      this._modalFocus = window.blockFocus?.capture() || null;
       this.settingsActiveTab = activeTab;
       this.showSettings = true;
     },
@@ -328,14 +329,25 @@ const KnowledgeApp = createApp({
     closeSettings() {
       this.showSettings = false;
       this.settingsActiveTab = "general"; // Reset to default
+      this.resumeModalFocus();
     },
 
     openHelp() {
+      this._modalFocus = window.blockFocus?.capture() || null;
       this.showHelp = true;
     },
 
     closeHelp() {
       this.showHelp = false;
+      this.resumeModalFocus();
+    },
+
+    // Settings, help and spotlight snapshot the block being typed in
+    // when they open; dismissing them puts the caret back there.
+    resumeModalFocus() {
+      const snapshot = this._modalFocus;
+      this._modalFocus = null;
+      window.blockFocus?.resume(snapshot);
     },
 
     onChatPanelOpenSettings(activeTab) {
@@ -712,6 +724,7 @@ const KnowledgeApp = createApp({
 
     // Spotlight search methods
     openSpotlight() {
+      this._modalFocus = window.blockFocus?.capture() || null;
       this.showSpotlight = true;
       this.spotlightQuery = "";
       this.spotlightResults = this.getCommandResults("");
@@ -726,11 +739,16 @@ const KnowledgeApp = createApp({
       });
     },
 
-    closeSpotlight() {
+    closeSpotlight({ resumeFocus = true } = {}) {
       this.showSpotlight = false;
       this.spotlightQuery = "";
       this.spotlightResults = [];
       this.spotlightSelectedIndex = 0;
+      if (resumeFocus) {
+        this.resumeModalFocus();
+      } else {
+        this._modalFocus = null;
+      }
     },
 
     getCommandResults(query) {
@@ -971,7 +989,9 @@ const KnowledgeApp = createApp({
       const result = this.spotlightResults[targetIndex];
       if (!result) return;
 
-      this.closeSpotlight();
+      // Picking a result navigates or runs a command, so the user has
+      // moved on from the block they were typing in.
+      this.closeSpotlight({ resumeFocus: false });
 
       if (result.type === "command") {
         this.executeSpotlightCommand(result.commandId, result.commandArg);

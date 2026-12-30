@@ -242,7 +242,11 @@ ps:
   docker compose ps
 
 # Staging environment commands (run from a staging directory, e.g. ~/brainspread-stuff/environments/pr-5/packages/django-app)
+# A recreate that dies partway (OOM, cancelled run) leaves the old
+# container renamed to `<id>_<name>`, and every later recreate then fails
+# with a name conflict. Clear those leftovers before bringing it up.
 staging-up:
+  docker ps -aq --filter "name=^/?[0-9a-f]{12}_${COMPOSE_PROJECT_NAME}-" | xargs -r docker rm -f
   docker compose up -d --build
 
 staging-down:

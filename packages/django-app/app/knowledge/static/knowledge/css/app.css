@@ -1596,6 +1596,31 @@ kbd {
   padding: 0.1rem 0.3rem;
 }
 
+/* The default padding on both sides of the seam adds up to about a
+   monospace character, which reads as a space after `::`. Keep just a
+   couple of pixels before the value. */
+.inline-property .inline-tag {
+  padding-right: 0;
+}
+
+/* A transparent border the same width as the key chip's keeps both
+   halves the same height, so the tint doesn't step in at the seam. */
+.inline-property .inline-property-value {
+  padding-left: 2px;
+  border: 1px solid transparent;
+  border-left: 0;
+}
+
+/* Chips in block text are taller than the 24px line once vertical
+   padding is added, so chips on consecutive lines overlapped and merged
+   into one shape. A pixel under the text gives descenders (the g in
+   gf::) room and still leaves a 1px gap between lines. */
+.block-content-display .inline-tag,
+.block-content-display .inline-property-value {
+  padding-top: 0;
+  padding-bottom: 1px;
+}
+
 /* Tag page styling */
 .tag-page-content {
   margin-top: 2rem;
@@ -9432,6 +9457,56 @@ a.hashtag-mention:hover,
     .later
   ):not(.wontdo) {
   cursor: grab;
+}
+
+/* Holding a bullet on touch picks the block up (see onMoveTouchStart),
+   so the bullet mustn't open the iOS callout or start a text selection,
+   and the page mustn't scroll under the finger mid-drag. */
+.block-bullet[draggable="true"] {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* The block being dragged stays in place, faded and outlined, so it's
+   clear what's moving and where it came from. */
+.block.block-being-moved {
+  opacity: 0.45;
+  outline: 2px dashed var(--border-primary);
+  outline-offset: -2px;
+}
+
+/* Touch hold feedback: the bullet grows over the 400ms hold and
+   snaps back if the touch turns into a scroll. */
+.block-bullet.block-bullet-holding {
+  transform: scale(1.6);
+  transition: transform 0.4s ease-out;
+}
+
+.block-touch-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 10000;
+  max-width: 70vw;
+  padding: 0.25rem 0.5rem;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  border: 2px solid var(--border-primary);
+  border-radius: 0;
+  box-shadow: 4px 4px 0 var(--border-primary);
+  font-family: inherit;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+body.block-touch-dragging {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* ---- Monitor mode (?monitor=1) ------------------------------------

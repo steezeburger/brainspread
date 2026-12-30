@@ -392,11 +392,19 @@ const Page = {
         seconds * 1000
       );
     }
+    // beforeunload is the last point the textarea still has focus on
+    // desktop; iOS skips it, so pagehide backs it up.
+    window.addEventListener("beforeunload", this.rememberEditingForReload);
+    window.addEventListener("pagehide", this.rememberEditingForReload);
     // Load page data
     await this.loadPage();
+    this.restoreEditingAfterReload();
   },
 
   beforeUnmount() {
+    window.removeEventListener("beforeunload", this.rememberEditingForReload);
+    window.removeEventListener("pagehide", this.rememberEditingForReload);
+    this.cancelMoveTouch();
     // Clean up event listeners
     document.removeEventListener("click", this.handleDocumentClick);
     window.removeEventListener("blur", this.handleWindowBlur);
@@ -1651,6 +1659,7 @@ const Page = {
     },
 
     openBlockInfoModal(block) {
+      this.captureSurfaceFocus();
       this.blockInfoModalBlock = block;
       this.blockInfoModalOpen = true;
     },
@@ -1658,9 +1667,11 @@ const Page = {
     closeBlockInfoModal() {
       this.blockInfoModalOpen = false;
       this.blockInfoModalBlock = null;
+      this.resumeSurfaceFocus();
     },
 
     openBlockHistoryModal(block) {
+      this.captureSurfaceFocus();
       this.historyModalBlock = block;
       this.historyModalOpen = true;
     },
@@ -1668,6 +1679,7 @@ const Page = {
     closeBlockHistoryModal() {
       this.historyModalOpen = false;
       this.historyModalBlock = null;
+      this.resumeSurfaceFocus();
     },
 
     async onBlockHistoryRestored({ block }) {
@@ -1935,6 +1947,196 @@ const Page = {
     onMoveDragEnd() {
       this.blockDrag = null;
       this.blockDropTarget = null;
+    },
+
+    // ── Touch drag (hold the bullet) ────────────────────────────────
+    // HTML5 drag events never fire on touch, so on phones a ~400ms hold
+    // on the bullet picks the block up instead. It then runs through the
+    // same onMoveDragOver / onMoveDrop logic as a mouse drag, with the
+    // row under the finger standing in for the drag event's target.
+
+    onMoveTouchStart(block, event) {
+      if (this.monitorMode || event.touches.length !== 1) return;
+      this.cancelMoveTouch();
+      const touch = event.touches[0];
+      // The bullet swells over the hold so you can see it's about to
+      // grab, instead of guessing when the 400ms is up.
+      const bullet = event.currentTarget;
+      bullet?.classList?.add("block-bullet-holding");
+      const state = {
+        block,
+        bullet,
+        ghost: null,
+        startX: touch.clientX,
+        startY: touch.clientY,
+        x: touch.clientX,
+        y: touch.clientY,
+        dragging: false,
+        row: null,
+        scrollFrame: null,
+        timer: setTimeout(() => this._beginMoveTouchDrag(), 400),
+      };
+      state.onMove = (e) => this._onMoveTouchMove(e);
+      state.onEnd = (e) => this._onMoveTouchEnd(e);
+      // Capture phase so a finished drag can swallow the touchend before
+      // the bullet sees it and treats the hold as a tap (todo toggle).
+      document.addEventListener("touchmove", state.onMove, {
+        passive: false,
+        capture: true,
+      });
+      document.addEventListener("touchend", state.onEnd, { capture: true });
+      document.addEventListener("touchcancel", state.onEnd, {
+        capture: true,
+      });
+      this._moveTouch = state;
+    },
+
+    _beginMoveTouchDrag() {
+      const state = this._moveTouch;
+      if (!state) return;
+      state.dragging = true;
+      state.bullet?.classList?.remove("block-bullet-holding");
+      this.onMoveDragStart(state.block, {});
+      navigator.vibrate?.(15);
+      document.body.classList.add("block-touch-dragging");
+      state.ghost = this._createMoveTouchGhost(state.block);
+      this._positionMoveTouchGhost();
+      this._autoScrollMoveTouch();
+    },
+
+    // A chip with the block's first line rides just above the finger,
+    // since the finger itself covers the row being dragged.
+    _createMoveTouchGhost(block) {
+      const ghost = document.createElement("div");
+      ghost.className = "block-touch-ghost";
+      const firstLine = (block.content || "").split("\n")[0].trim();
+      const count = this.blockDrag?.uuids?.size || 1;
+      ghost.textContent =
+        count > 1 ? `${count} blocks` : firstLine.slice(0, 60) || "block";
+      document.body.appendChild(ghost);
+      return ghost;
+    },
+
+    _positionMoveTouchGhost() {
+      const state = this._moveTouch;
+      if (!state?.ghost) return;
+      state.ghost.style.transform = `translate(${state.x + 12}px, ${state.y - 44}px)`;
+    },
+
+    _onMoveTouchMove(event) {
+      const state = this._moveTouch;
+      if (!state) return;
+      const touch = event.touches[0];
+      state.x = touch.clientX;
+      state.y = touch.clientY;
+      if (!state.dragging) {
+        // Moving before the hold fires means the user is scrolling.
+        const moved =
+          Math.abs(state.x - state.startX) > 10 ||
+          Math.abs(state.y - state.startY) > 10;
+        if (moved) this.cancelMoveTouch();
+        return;
+      }
+      event.preventDefault();
+      this._positionMoveTouchGhost();
+      this._updateMoveTouchTarget();
+    },
+
+    _updateMoveTouchTarget() {
+      const state = this._moveTouch;
+      const row = document
+        .elementFromPoint(state.x, state.y)
+        ?.closest?.("[data-block-uuid] .block");
+      const uuid = row
+        ?.closest("[data-block-uuid]")
+        ?.getAttribute("data-block-uuid");
+      const target = uuid
+        ? this.getAllBlocks().find((b) => b.uuid === uuid)
+        : null;
+      if (!target) {
+        state.row = null;
+        this.blockDropTarget = null;
+        return;
+      }
+      state.row = { el: row, block: target };
+      this.onMoveDragOver(target, this._moveTouchEvent(row, state.y));
+    },
+
+    _moveTouchEvent(row, clientY) {
+      return {
+        currentTarget: row,
+        clientY,
+        preventDefault() {},
+        stopPropagation() {},
+      };
+    },
+
+    async _onMoveTouchEnd(event) {
+      const state = this._moveTouch;
+      if (!state) return;
+      const { dragging, row, y } = state;
+      this.cancelMoveTouch({ keepDrag: dragging });
+      if (!dragging) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (row && this.blockDrag) {
+        await this.onMoveDrop(row.block, this._moveTouchEvent(row.el, y));
+      }
+      this.onMoveDragEnd();
+    },
+
+    // Scroll whatever is scrolling the page while the finger sits near
+    // the top or bottom edge, so a block can travel past the viewport.
+    _autoScrollMoveTouch() {
+      const state = this._moveTouch;
+      if (!state?.dragging) return;
+      const edge = 60;
+      const speed =
+        state.y < edge ? -12 : state.y > window.innerHeight - edge ? 12 : 0;
+      if (speed) {
+        const scroller = this._scrollParent(state.row?.el || this.$el);
+        scroller.scrollBy(0, speed);
+        this._updateMoveTouchTarget();
+      }
+      state.scrollFrame = requestAnimationFrame(() =>
+        this._autoScrollMoveTouch()
+      );
+    },
+
+    _scrollParent(el) {
+      let node = el?.parentElement;
+      while (node && node !== document.body) {
+        const { overflowY } = getComputedStyle(node);
+        if (
+          (overflowY === "auto" || overflowY === "scroll") &&
+          node.scrollHeight > node.clientHeight
+        ) {
+          return node;
+        }
+        node = node.parentElement;
+      }
+      return document.scrollingElement || document.documentElement;
+    },
+
+    cancelMoveTouch({ keepDrag = false } = {}) {
+      const state = this._moveTouch;
+      if (!state) return;
+      clearTimeout(state.timer);
+      if (state.scrollFrame) cancelAnimationFrame(state.scrollFrame);
+      document.removeEventListener("touchmove", state.onMove, {
+        capture: true,
+      });
+      document.removeEventListener("touchend", state.onEnd, {
+        capture: true,
+      });
+      document.removeEventListener("touchcancel", state.onEnd, {
+        capture: true,
+      });
+      document.body.classList.remove("block-touch-dragging");
+      state.bullet?.classList?.remove("block-bullet-holding");
+      state.ghost?.remove();
+      this._moveTouch = null;
+      if (state.dragging && !keepDrag) this.onMoveDragEnd();
     },
 
     _dropForbidden(block) {
@@ -2581,10 +2783,16 @@ const Page = {
       const propertyValueClass = propertyValuesHighlighted
         ? "inline-property-value"
         : "inline-tag-plain";
+      // Both halves are padded chips when highlighted, and that padding
+      // already reads as the gap, so the typed space after `::` only
+      // renders when a half falls back to plain text.
+      const renderSeparator = !(
+        propertyKeysHighlighted && propertyValuesHighlighted
+      );
       propertySegments.forEach(({ key, value, sep }, idx) => {
         const safeKey = this.escapeHtml(key);
         const safeValue = this.escapeHtml(value);
-        const safeSep = sep || "";
+        const safeSep = renderSeparator ? sep || "" : "";
         const href =
           `/knowledge/views/?property_key=${encodeURIComponent(key)}` +
           `&property_value=${encodeURIComponent(value)}`;
@@ -2696,11 +2904,78 @@ const Page = {
       }
     },
 
+    // A refresh throws away which block was being edited. Stash it per
+    // tab (sessionStorage) on the way out and pick it back up once the
+    // page has loaded, so a reload drops you back where you were typing.
+    editingReloadKey() {
+      return `brainspread:editing:${this.currentDate || this.pageSlug}`;
+    },
+
+    // Only ever writes: by pagehide the textarea may already have lost
+    // focus, and that must not wipe what beforeunload just saved. The
+    // entry is one-shot, consumed by the next load.
+    rememberEditingForReload() {
+      const snapshot = window.blockFocus?.capture();
+      if (!snapshot) return;
+      try {
+        sessionStorage.setItem(
+          this.editingReloadKey(),
+          JSON.stringify(snapshot)
+        );
+      } catch (e) {
+        // Storage can be unavailable (private mode); skip silently.
+      }
+    },
+
+    restoreEditingAfterReload() {
+      let snapshot = null;
+      try {
+        const key = this.editingReloadKey();
+        snapshot = JSON.parse(sessionStorage.getItem(key) || "null");
+        sessionStorage.removeItem(key);
+      } catch (e) {
+        return;
+      }
+      if (!snapshot || this.monitorMode) return;
+      // A deep link to a block wins over where you happened to be typing.
+      if (/^#block-/.test(window.location.hash || "")) return;
+      const active = document.activeElement;
+      if (active && active !== document.body) return;
+      this.$nextTick(() => window.blockFocus?.resume(snapshot));
+    },
+
     handleResumeBlockEditing(event) {
       const uuid = event?.detail?.uuid;
       if (!uuid) return;
       const block = this.getAllBlocks().find((b) => b.uuid === uuid);
-      if (block) this.startEditing(block);
+      if (!block) return;
+      this.startEditing(block);
+      const { selectionStart, selectionEnd } = event.detail;
+      if (typeof selectionStart !== "number") return;
+      this.$nextTick(() => {
+        const textarea = document.querySelector(
+          `[data-block-uuid="${uuid}"] textarea`
+        );
+        if (textarea) {
+          textarea.setSelectionRange(
+            selectionStart,
+            typeof selectionEnd === "number" ? selectionEnd : selectionStart
+          );
+        }
+      });
+    },
+
+    // A block-scoped popover or modal (schedule, AI chat, info, history)
+    // takes focus from the textarea the user was typing in. Snapshot it
+    // on open and hand it back on close so they can keep typing.
+    captureSurfaceFocus() {
+      this._surfaceFocus = window.blockFocus?.capture() || null;
+    },
+
+    resumeSurfaceFocus() {
+      const snapshot = this._surfaceFocus;
+      this._surfaceFocus = null;
+      window.blockFocus?.resume(snapshot);
     },
 
     startEditing(block) {
@@ -3444,6 +3719,7 @@ const Page = {
         return;
       }
 
+      this.captureSurfaceFocus();
       this.schedulePopoverBlock = block;
       this.schedulePopoverInitialDate =
         block.due_date || this._defaultScheduleDate();
@@ -3469,7 +3745,7 @@ const Page = {
       return pageDate > todayIso ? pageDate : "";
     },
 
-    onSchedulePopoverSave({ scheduledFor, dueTime, reminders }) {
+    async onSchedulePopoverSave({ scheduledFor, dueTime, reminders }) {
       const bulk = this.schedulePopoverBulk;
       const bulkUuids = this.schedulePopoverBulkUuids;
       const block = this.schedulePopoverBlock;
@@ -3482,6 +3758,7 @@ const Page = {
         return;
       }
       if (!block) return;
+      this.resumeSurfaceFocus();
       this._submitSchedule(block, scheduledFor, dueTime, reminders);
     },
 
@@ -3490,6 +3767,7 @@ const Page = {
       this.schedulePopoverBlock = null;
       this.schedulePopoverBulk = false;
       this.schedulePopoverBulkUuids = [];
+      this.resumeSurfaceFocus();
     },
 
     openBlockChatPopover(block) {
@@ -3498,6 +3776,7 @@ const Page = {
       // background reloads after a write tool fires would otherwise
       // mutate the same object the popover renders.
       if (!block) return;
+      this.captureSurfaceFocus();
       this.blockChatPopoverBlock = {
         uuid: block.uuid,
         content: block.content || "",
@@ -3513,6 +3792,7 @@ const Page = {
     closeBlockChatPopover() {
       this.blockChatPopoverOpen = false;
       this.blockChatPopoverBlock = null;
+      this.resumeSurfaceFocus();
     },
 
     async _submitSchedule(block, scheduledFor, dueTime, reminders) {
@@ -3544,13 +3824,39 @@ const Page = {
           // due date / time meta in sync without a manual
           // collapse-expand.
           this.broadcastBlockChanged(block.uuid);
-          await this.loadPage({ silent: true });
+          this._applyScheduleResult(block, result.data);
         } else {
           this.$parent?.addToast?.("failed to schedule block", "error");
         }
       } catch (err) {
         console.error("scheduleBlock failed:", err);
         this.$parent?.addToast?.("failed to schedule block", "error");
+      }
+    },
+
+    // Patch the due / reminder fields in place rather than reloading the
+    // page, since a reload rebuilds every block and would yank the caret
+    // (and any unsaved keystrokes) out from under someone who went
+    // straight back to typing. Only reload when nobody is editing, so
+    // derived sections like scheduled-for-today still catch up.
+    _applyScheduleResult(block, data) {
+      const fields = [
+        "due_at",
+        "due_date",
+        "due_time",
+        "due_at_has_time",
+        "pending_reminders",
+        "pending_reminder_date",
+        "pending_reminder_time",
+      ];
+      const local = this.getAllBlocks().find((b) => b.uuid === block.uuid);
+      if (local && data) {
+        fields.forEach((key) => {
+          if (key in data) local[key] = data[key];
+        });
+      }
+      if (!this.isEditingBlockOnPage()) {
+        this.loadPage({ silent: true });
       }
     },
 
@@ -5272,10 +5578,12 @@ const Page = {
                 :openMoveUnderPicker="openMoveUnderPicker"
                 :moveDraggable="true"
                 :moveDropTarget="blockDropTarget"
+                :moveDrag="blockDrag"
                 :onMoveDragStart="onMoveDragStart"
                 :onMoveDragOver="onMoveDragOver"
                 :onMoveDrop="onMoveDrop"
                 :onMoveDragEnd="onMoveDragEnd"
+                :onMoveTouchStart="onMoveTouchStart"
                 :openBlockInfoModal="openBlockInfoModal"
                 :openBlockHistoryModal="openBlockHistoryModal"
                 :onBlockPaste="onBlockPaste"
