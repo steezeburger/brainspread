@@ -1596,10 +1596,15 @@ kbd {
   padding: 0.1rem 0.3rem;
 }
 
-/* The key chip's own padding already separates it from the value, so
-   the value only needs a sliver on its left. */
+/* Key and value sit flush. The default padding on both sides of the
+   seam adds up to about a monospace character, which reads as a space
+   after `::`, so the color change alone marks the boundary. */
+.inline-property .inline-tag {
+  padding-right: 0.1rem;
+}
+
 .inline-property .inline-property-value {
-  padding-left: 0.15rem;
+  padding-left: 0.1rem;
 }
 
 /* Tag page styling */
