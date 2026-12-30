@@ -288,6 +288,11 @@ const BlockComponent = {
       tokenSuggestions: [],
       tokenQueryStart: -1,
       tokenSelectedIndex: 0,
+      // Shared by the hashtag and {{token}} popovers, which never show
+      // at the same time. Flips above the block near the viewport
+      // bottom (issue #257).
+      suggestionPlacement: "below",
+      suggestionMaxHeight: null,
       // Web archive state (loaded lazily for embed blocks)
       webArchive: null,
       webArchiveLoading: false,
@@ -434,6 +439,14 @@ const BlockComponent = {
     },
     showTokenSuggestions() {
       return this.tokenQueryStart >= 0 && this.tokenSuggestions.length > 0;
+    },
+    suggestionsOpen() {
+      return this.showTagSuggestions || this.showTokenSuggestions;
+    },
+    suggestionPopoverStyle() {
+      return this.suggestionMaxHeight == null
+        ? null
+        : { maxHeight: `${this.suggestionMaxHeight}px` };
     },
     isEmbed() {
       return this.block.content_type === "embed" && !!this.block.media_url;
@@ -626,6 +639,19 @@ const BlockComponent = {
     },
   },
   watch: {
+    suggestionsOpen(open) {
+      if (open) {
+        this.addSuggestionViewportListeners();
+      } else {
+        this.removeSuggestionViewportListeners();
+      }
+    },
+    tagSuggestions() {
+      this.$nextTick(this.positionSuggestionPopover);
+    },
+    tokenSuggestions() {
+      this.$nextTick(this.positionSuggestionPopover);
+    },
     showContextMenu(val) {
       if (val) {
         this.contextMenuFocusedIndex = 0;
@@ -703,6 +729,7 @@ const BlockComponent = {
       "brainspread:archive-updated",
       this.handleArchiveUpdated
     );
+    this.removeSuggestionViewportListeners();
   },
   methods: {
     applyContentRenderers() {
@@ -1385,6 +1412,63 @@ const BlockComponent = {
           textarea.setSelectionRange(pos, pos);
         }
       });
+    },
+    positionSuggestionPopover() {
+      const popover =
+        this.$refs.tagSuggestionsPopover || this.$refs.tokenSuggestionsPopover;
+      if (!popover || !popover.parentElement) return;
+      const anchor = popover.parentElement.getBoundingClientRect();
+      const viewport =
+        window.brainspreadPopoverPlacement.visibleViewportBounds(window);
+      const result = window.brainspreadPopoverPlacement.placeAnchoredPopover({
+        anchorTop: anchor.top,
+        anchorBottom: anchor.bottom,
+        // scrollHeight ignores the current max-height, so this is the
+        // height the popover wants regardless of the last placement.
+        popoverHeight: popover.scrollHeight + 2,
+        viewportTop: viewport.top,
+        viewportBottom: viewport.bottom,
+        maxHeight: 240,
+      });
+      this.suggestionPlacement = result.placement;
+      this.suggestionMaxHeight = result.maxHeight;
+    },
+    addSuggestionViewportListeners() {
+      if (this._suggestionViewportListening) return;
+      this._suggestionViewportListening = true;
+      window.addEventListener("resize", this.positionSuggestionPopover);
+      window.addEventListener("scroll", this.positionSuggestionPopover, {
+        capture: true,
+        passive: true,
+      });
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener(
+          "resize",
+          this.positionSuggestionPopover
+        );
+        window.visualViewport.addEventListener(
+          "scroll",
+          this.positionSuggestionPopover
+        );
+      }
+    },
+    removeSuggestionViewportListeners() {
+      if (!this._suggestionViewportListening) return;
+      this._suggestionViewportListening = false;
+      window.removeEventListener("resize", this.positionSuggestionPopover);
+      window.removeEventListener("scroll", this.positionSuggestionPopover, {
+        capture: true,
+      });
+      if (window.visualViewport) {
+        window.visualViewport.removeEventListener(
+          "resize",
+          this.positionSuggestionPopover
+        );
+        window.visualViewport.removeEventListener(
+          "scroll",
+          this.positionSuggestionPopover
+        );
+      }
     },
     // --- {{token}} autocomplete (issues #140, #228) ---
     // Same shape as the hashtag autocomplete above, against the static
@@ -2264,7 +2348,10 @@ const BlockComponent = {
           >{{ block.saveError }}</div>
           <div
             v-if="showTagSuggestions"
+            ref="tagSuggestionsPopover"
             class="tag-suggestions"
+            :class="{ 'tag-suggestions-above': suggestionPlacement === 'above' }"
+            :style="suggestionPopoverStyle"
             @mousedown.prevent
             role="listbox"
           >
@@ -2285,7 +2372,10 @@ const BlockComponent = {
           </div>
           <div
             v-if="showTokenSuggestions"
+            ref="tokenSuggestionsPopover"
             class="tag-suggestions"
+            :class="{ 'tag-suggestions-above': suggestionPlacement === 'above' }"
+            :style="suggestionPopoverStyle"
             @mousedown.prevent
             role="listbox"
           >
