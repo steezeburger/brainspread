@@ -7,7 +7,12 @@ from .set_block_type_command import SetBlockTypeCommand, get_next_todo_type
 
 
 class ToggleBlockTodoCommand(AbstractBaseCommand):
-    """Command to cycle a block's todo status to the next state."""
+    """Command to cycle a block's todo status to the next state.
+
+    If the caller passes the type it expects to advance from and the block
+    has since moved on, the block is returned unchanged so the caller can
+    refresh its view.
+    """
 
     def __init__(self, form: ToggleBlockTodoForm) -> None:
         self.form = form
@@ -18,6 +23,10 @@ class ToggleBlockTodoCommand(AbstractBaseCommand):
         block: Block = self.form.cleaned_data["block"]
         user = self.form.cleaned_data["user"]
         source = self.form.cleaned_data.get("source")
+        expected_type = self.form.cleaned_data.get("expected_block_type")
+        if expected_type and expected_type != block.block_type:
+            return block
+
         next_type = get_next_todo_type(block.block_type)
 
         set_form = SetBlockTypeForm(

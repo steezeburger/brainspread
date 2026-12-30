@@ -16,6 +16,13 @@ class ToggleBlockTodoForm(BaseForm):
     # the web UI (the command defaults to "user"); the MCP tools pass
     # their own value explicitly.
     source = forms.ChoiceField(choices=BlockRevision.SOURCE_CHOICES, required=False)
+    # The block_type the caller believes it's advancing from. When it no
+    # longer matches (another tab or device changed the block), the toggle
+    # is skipped so a stale view can't jump a state. Optional so callers
+    # that don't hold a view of the block (MCP) keep plain cycling.
+    expected_block_type = forms.ChoiceField(
+        choices=Block._meta.get_field("block_type").choices, required=False
+    )
 
     def clean_block(self) -> Block:
         block = self.cleaned_data.get("block")

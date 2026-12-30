@@ -1355,7 +1355,10 @@ const Page = {
     async toggleBlockTodo(block) {
       if (this.monitorMode) return;
       try {
-        const result = await window.apiService.toggleBlockTodo(block.uuid);
+        const result = await window.apiService.toggleBlockTodo(
+          block.uuid,
+          block.block_type
+        );
         if (result.success) {
           block.block_type = result.data.block_type;
           block.content = result.data.content;

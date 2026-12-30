@@ -214,7 +214,7 @@ window.EmbedResultRow = {
       const b = this.block;
       if (!this.isTodoType(b)) return;
       try {
-        const r = await window.apiService.toggleBlockTodo(b.uuid);
+        const r = await window.apiService.toggleBlockTodo(b.uuid, b.block_type);
         if (r && r.success && r.data) {
           // Mutate the prop in place so the bullet + meta update
           // without forcing a parent refetch. The row stays visible
