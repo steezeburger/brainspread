@@ -81,7 +81,9 @@ jobs:
       - name: Generate secret key
         working-directory: ./packages/django-app
         run: |
-          SECRET_KEY=$(python3 -c 'import secrets, string; chars = string.ascii_letters + string.digits + "!@#$%^&*(-_=+)"; print("".join(secrets.choice(chars) for _ in range(50)))')
+          # URL-safe only: `$` trips dotenv's variable substitution and `&`
+          # makes sed paste the matched placeholder back into the key.
+          SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_urlsafe(50))')
           sed -i "s|SECRET_KEY_GOES_HERE|${SECRET_KEY}|" .env
 
       - name: Build web image (with GHA layer cache)
