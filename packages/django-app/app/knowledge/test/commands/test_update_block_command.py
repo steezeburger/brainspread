@@ -1,7 +1,9 @@
+from datetime import timedelta
 from unittest.mock import Mock, patch
 
 from django.core.exceptions import ValidationError
 from django.test import TestCase
+from django.utils import timezone
 
 from assets.models import Asset
 from knowledge.commands import (
@@ -10,6 +12,7 @@ from knowledge.commands import (
     UpdateBlockCommand,
 )
 from knowledge.forms import CreateBlockForm, UpdateBlockForm
+from knowledge.models import Reminder
 
 from ..helpers import BlockFactory, PageFactory, UserFactory
 
@@ -1034,3 +1037,149 @@ class TestStatePrefixFollowsType(TestCase):
         updated = self._update(block, content="Title", block_type="heading")
 
         self.assertEqual(updated.content, "Title")
+
+
+class TestContentDrivenTypeChange(TestCase):
+    """Issue #266: a type change read from content (typing "DONE x" in
+    the editor) goes through SetBlockTypeCommand, so it handles
+    completed_at and pending reminders the same as an explicit change."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = UserFactory()
+        cls.page = PageFactory(user=cls.user)
+
+    def _update(self, block, **fields):
+        form = UpdateBlockForm(
+            {"user": self.user.id, "block": str(block.uuid), **fields}
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        return UpdateBlockCommand(form).execute()
+
+    def _block_with_reminder(self, content, block_type, **reminder_fields):
+        block = BlockFactory(
+            page=self.page, user=self.user, block_type=block_type, content=content
+        )
+        reminder = Reminder.objects.create(
+            block=block,
+            fire_at=timezone.now() + timedelta(hours=1),
+            **reminder_fields,
+        )
+        return block, reminder
+
+    def test_typing_done_skips_pending_reminder(self):
+        block, reminder = self._block_with_reminder("TODO ship it", "todo")
+
+        updated = self._update(block, content="DONE ship it")
+
+        reminder.refresh_from_db()
+        self.assertEqual(updated.block_type, "done")
+        self.assertEqual(reminder.status, Reminder.STATUS_SKIPPED)
+        self.assertIsNotNone(reminder.sent_at)
+        self.assertIsNone(updated.to_dict()["pending_reminder_date"])
+
+    def test_typing_done_on_a_bullet_skips_pending_reminder(self):
+        block, reminder = self._block_with_reminder("ship it", "bullet")
+
+        self._update(block, content="DONE ship it")
+
+        reminder.refresh_from_db()
+        self.assertEqual(reminder.status, Reminder.STATUS_SKIPPED)
+
+    def test_typing_wontdo_skips_pending_reminder(self):
+        block, reminder = self._block_with_reminder("TODO ship it", "todo")
+
+        self._update(block, content="WONTDO ship it")
+
+        reminder.refresh_from_db()
+        self.assertEqual(reminder.status, Reminder.STATUS_SKIPPED)
+
+    def test_checked_checkbox_skips_pending_reminder(self):
+        block, reminder = self._block_with_reminder("[ ] ship it", "todo")
+
+        self._update(block, content="[x] ship it")
+
+        reminder.refresh_from_db()
+        self.assertEqual(reminder.status, Reminder.STATUS_SKIPPED)
+
+    def test_open_state_change_keeps_reminder_pending(self):
+        for content in ["DOING ship it", "LATER ship it", "ship it"]:
+            with self.subTest(content=content):
+                block, reminder = self._block_with_reminder("TODO ship it", "todo")
+
+                self._update(block, content=content)
+
+                reminder.refresh_from_db()
+                self.assertEqual(reminder.status, Reminder.STATUS_PENDING)
+                self.assertIsNone(reminder.sent_at)
+
+    def test_done_to_wontdo_does_not_restamp_completed_at(self):
+        block = BlockFactory(
+            page=self.page, user=self.user, block_type="todo", content="TODO x"
+        )
+        done = self._update(block, content="DONE x")
+        stamp = done.completed_at
+
+        updated = self._update(done, content="WONTDO x")
+
+        self.assertEqual(updated.block_type, "wontdo")
+        self.assertEqual(updated.completed_at, stamp)
+
+    def test_leaving_done_does_not_resurrect_skipped_reminder(self):
+        block, reminder = self._block_with_reminder("TODO ship it", "todo")
+        self._update(block, content="DONE ship it")
+
+        self._update(block, content="TODO ship it")
+
+        reminder.refresh_from_db()
+        self.assertEqual(reminder.status, Reminder.STATUS_SKIPPED)
+
+    def test_sent_reminder_is_left_alone(self):
+        sent_at = timezone.now() - timedelta(hours=1)
+        block, reminder = self._block_with_reminder(
+            "TODO ship it",
+            "todo",
+            status=Reminder.STATUS_SENT,
+            sent_at=sent_at,
+        )
+
+        self._update(block, content="DONE ship it")
+
+        reminder.refresh_from_db()
+        self.assertEqual(reminder.status, Reminder.STATUS_SENT)
+        self.assertEqual(reminder.sent_at, sent_at)
+
+    def test_typed_content_is_kept_as_is(self):
+        # The content already names the new state, so the type change
+        # must not rewrite it (no keyword swap deeper in the text, no
+        # keyword prepended to a checkbox).
+        cases = [
+            ("todo", "TODO x", "DONE finish the TODO list"),
+            ("bullet", "x", "[x] x"),
+            ("todo", "TODO x", "done: x"),
+            ("bullet", "x", "☑ x"),
+        ]
+        for old_type, old_content, new_content in cases:
+            with self.subTest(new_content=new_content):
+                block = BlockFactory(
+                    page=self.page,
+                    user=self.user,
+                    block_type=old_type,
+                    content=old_content,
+                )
+
+                updated = self._update(block, content=new_content)
+
+                self.assertEqual(updated.content, new_content)
+
+    def test_records_a_single_revision(self):
+        block = BlockFactory(
+            page=self.page, user=self.user, block_type="todo", content="TODO x"
+        )
+
+        self._update(block, content="DONE x")
+
+        revision = block.revisions.get()
+        self.assertEqual(revision.content, "TODO x")
+        self.assertEqual(revision.block_type, "todo")
+        self.assertIsNone(revision.completed_at)

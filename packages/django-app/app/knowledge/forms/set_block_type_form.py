@@ -19,6 +19,10 @@ class SetBlockTypeForm(BaseForm):
     # the web UI (the command defaults to "user"); automation / the AI
     # chat / MCP tools pass their own value explicitly.
     source = forms.ChoiceField(choices=BlockRevision.SOURCE_CHOICES, required=False)
+    # Set by UpdateBlockCommand when the type was read from content it
+    # just saved: that content already names the new state, so it's kept
+    # as typed, and the caller records one revision for the whole edit.
+    from_content = forms.BooleanField(required=False)
 
     def clean_block(self) -> Block:
         block = self.cleaned_data.get("block")

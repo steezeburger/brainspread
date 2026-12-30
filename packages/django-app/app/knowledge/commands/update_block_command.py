@@ -2,7 +2,6 @@ from django.core.exceptions import ValidationError
 
 from common.commands.abstract_base_command import AbstractBaseCommand
 
-from ..constants import TODO_TYPES
 from ..forms.set_block_type_form import SetBlockTypeForm
 from ..forms.sync_block_tags_form import SyncBlockTagsForm
 from ..forms.touch_page_form import TouchPageForm
@@ -12,6 +11,7 @@ from ..repositories import BlockRepository, BlockRevisionRepository
 from ..services.automation_spec import is_automation_content
 from ..services.block_properties import extract_properties_from_content
 from ..services.content_tokens import TokenError, resolve_content_tokens
+from ..services.state_prefix import detect_block_type_from_content
 from ..services.token_context import build_token_context
 from .set_block_type_command import SetBlockTypeCommand
 from .sync_block_tags_command import SyncBlockTagsCommand
@@ -151,42 +151,32 @@ class UpdateBlockCommand(AbstractBaseCommand):
         if "asset" in self.form.cleaned_data:
             block.asset = self.form.cleaned_data["asset"]
 
-        # Auto-detect block type from content if content was updated
-        if content_updated and not explicit_block_type:
-            auto_detected_type = self._detect_block_type_from_content(
-                block.content, block.block_type
-            )
-            if auto_detected_type != block.block_type:
-                # Mirror SetBlockTypeCommand's completed_at semantics on
-                # the content-driven path — entering done/wontdo via
-                # typing "DONE foo" must stamp completed_at; backing out
-                # must clear it. Otherwise the block reads as terminal
-                # but stays invisible to "done this week"-style queries.
-                block.completed_at = SetBlockTypeCommand._next_completed_at(
-                    block.block_type, auto_detected_type, block.completed_at
-                )
-                block.block_type = auto_detected_type
-
         block.save()
 
         source = self.form.cleaned_data.get("source") or BlockRevision.SOURCE_USER
+
+        # Typing "DONE foo" flips the type through SetBlockTypeCommand, so
+        # completed_at and pending reminders are handled the same as an
+        # explicit change (issue #266). Runs before the revision below so
+        # that one revision covers both the content and the type change.
+        if content_updated and not explicit_block_type:
+            auto_detected_type = detect_block_type_from_content(
+                block.content, block.block_type
+            )
+            if auto_detected_type != block.block_type:
+                block = self._set_block_type(
+                    user, block, auto_detected_type, source, from_content=True
+                )
+
         BlockRevisionRepository.record_if_changed(block, previous_snapshot, source)
 
         # Delegated even when the type didn't change: SetBlockTypeCommand
         # also keeps the content's state keyword in step with the type
         # (issue #263).
         if explicit_block_type:
-            type_form = SetBlockTypeForm(
-                data={
-                    "user": user.id,
-                    "block": str(block.uuid),
-                    "block_type": self.form.cleaned_data["block_type"],
-                    "source": source,
-                }
+            block = self._set_block_type(
+                user, block, self.form.cleaned_data["block_type"], source
             )
-            if not type_form.is_valid():
-                raise ValidationError(type_form.errors.as_json())
-            block = SetBlockTypeCommand(type_form).execute()
 
         # Extract and set tags if content was updated (business logic)
         # Skip for code blocks — their content is code, not markdown.
@@ -221,49 +211,22 @@ class UpdateBlockCommand(AbstractBaseCommand):
 
         return block
 
-    def _detect_block_type_from_content(
-        self, content: str, current_block_type: str
-    ) -> str:
-        """Auto-detect block type from content patterns"""
-        # Only auto-detect for bullet and the todo-family states. All five
-        # states carry their keyword as a content prefix (see
-        # STATE_PREFIXES in services/state_prefix.py), so editing "LATER x" to
-        # "TODO x" must move the type too. Don't override other explicit
-        # types like heading, code, etc.
-        if current_block_type != "bullet" and current_block_type not in TODO_TYPES:
-            return current_block_type
-
-        # Only auto-detect if we have content
-        if not content:
-            return current_block_type
-
-        content_stripped = content.strip()
-        content_lower = content_stripped.lower()
-
-        # Check for TODO patterns
-        if content_lower.startswith("todo"):
-            return "todo"
-        elif content_lower.startswith("[ ]"):
-            return "todo"
-        elif content_lower.startswith("[x]"):
-            return "done"
-        elif content_stripped.startswith("☐"):
-            return "todo"
-        elif content_stripped.startswith("☑"):
-            return "done"
-        elif content_lower.startswith("doing"):
-            return "doing"
-        elif content_lower.startswith("done"):
-            return "done"
-        elif content_lower.startswith("later"):
-            return "later"
-        elif content_lower.startswith("wontdo"):
-            return "wontdo"
-
-        # If none of the patterns match, return bullet for todo types
-        if current_block_type in TODO_TYPES:
-            return "bullet"
-        return current_block_type
+    @staticmethod
+    def _set_block_type(
+        user, block: Block, block_type: str, source: str, from_content: bool = False
+    ) -> Block:
+        data = {
+            "user": user.id,
+            "block": str(block.uuid),
+            "block_type": block_type,
+            "source": source,
+        }
+        if from_content:
+            data["from_content"] = True
+        type_form = SetBlockTypeForm(data=data)
+        if not type_form.is_valid():
+            raise ValidationError(type_form.errors.as_json())
+        return SetBlockTypeCommand(type_form).execute()
 
     def _would_create_circular_reference(self, block, proposed_parent):
         """Check if setting proposed_parent as parent would create a circular reference"""

@@ -16,11 +16,33 @@ STATE_PREFIXES = {
 _LEADING_STATE_RE = re.compile(
     rf"^\s*({'|'.join(STATE_PREFIXES.values())})\b", re.IGNORECASE
 )
+# Checkbox markers auto-detect reads as an open or completed todo.
+_CHECKBOX_TYPES = {"[ ]": "todo", "[x]": "done", "☐": "todo", "☑": "done"}
 # Anything content auto-detect reads as a todo-family marker.
 _STATE_MARKER_RE = re.compile(
-    rf"^\s*(?:(?:{'|'.join(STATE_PREFIXES.values())})\b|\[[ xX]\]|☐|☑)",
+    rf"^\s*(?:(?P<keyword>{'|'.join(STATE_PREFIXES.values())})\b"
+    r"|(?P<checkbox>\[[ xX]\]|☐|☑))",
     re.IGNORECASE,
 )
+
+
+def detect_block_type_from_content(content: str, current_block_type: str) -> str:
+    """The block type content auto-detect reads from content.
+
+    Only bullets and todo-family blocks are detected; other explicit
+    types (heading, code, ...) are kept. A todo-family block whose
+    content no longer names a state goes back to a bullet."""
+    if current_block_type != "bullet" and current_block_type not in STATE_PREFIXES:
+        return current_block_type
+    if not content:
+        return current_block_type
+
+    match = _STATE_MARKER_RE.match(content)
+    if match is None:
+        return "bullet"
+    if match.group("keyword"):
+        return match.group("keyword").lower()
+    return _CHECKBOX_TYPES[match.group("checkbox").lower()]
 
 
 def has_state_marker(content: str) -> bool:

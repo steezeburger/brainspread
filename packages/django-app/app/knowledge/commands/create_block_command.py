@@ -12,7 +12,10 @@ from ..repositories import BlockRepository
 from ..services.automation_spec import is_automation_content
 from ..services.block_properties import extract_properties_from_content
 from ..services.content_tokens import TokenError, resolve_content_tokens
-from ..services.state_prefix import ensure_state_prefix
+from ..services.state_prefix import (
+    detect_block_type_from_content,
+    ensure_state_prefix,
+)
 from ..services.token_context import build_token_context
 from .sync_block_tags_command import SyncBlockTagsCommand
 from .touch_page_command import TouchPageCommand
@@ -69,7 +72,11 @@ class CreateBlockCommand(AbstractBaseCommand):
                 raise ValidationError(str(e))
 
         # Auto-detect block type from content if not explicitly set
-        final_block_type = self._detect_block_type_from_content(content, block_type)
+        final_block_type = (
+            detect_block_type_from_content(content, block_type)
+            if block_type == "bullet"
+            else block_type
+        )
 
         # Todo-family content always carries its state keyword (issue
         # #263) — without it the next content-only save auto-detects the
@@ -133,40 +140,3 @@ class CreateBlockCommand(AbstractBaseCommand):
             TouchPageCommand(touch_form).execute()
 
         return block
-
-    def _detect_block_type_from_content(self, content: str, block_type: str) -> str:
-        """Auto-detect block type from content patterns"""
-        # If block_type was explicitly provided and isn't default, use it
-        if block_type != "bullet":
-            return block_type
-
-        # Only auto-detect if we have content
-        if not content:
-            return block_type
-
-        content_stripped = content.strip()
-        content_lower = content_stripped.lower()
-
-        # Check for state-prefix patterns. Mirrors UpdateBlockCommand so
-        # "DONE buy milk" lands as a done block on either path.
-        if content_lower.startswith("todo"):
-            return "todo"
-        elif content_lower.startswith("doing"):
-            return "doing"
-        elif content_lower.startswith("done"):
-            return "done"
-        elif content_lower.startswith("later"):
-            return "later"
-        elif content_lower.startswith("wontdo"):
-            return "wontdo"
-        elif content_lower.startswith("[ ]"):
-            return "todo"
-        elif content_lower.startswith("[x]"):
-            return "done"
-        elif content_stripped.startswith("☐"):
-            return "todo"
-        elif content_stripped.startswith("☑"):
-            return "done"
-
-        # Default to original block_type
-        return block_type
