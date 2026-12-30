@@ -1,6 +1,7 @@
 from django.test import SimpleTestCase
 
 from knowledge.services.state_prefix import (
+    detect_block_type_from_content,
     ensure_state_prefix,
     has_state_marker,
     keeps_state_type,
@@ -46,3 +47,36 @@ class TestKeepsStateType(SimpleTestCase):
     def test_has_state_marker(self):
         self.assertTrue(has_state_marker("  later: x"))
         self.assertFalse(has_state_marker("laterally"))
+
+
+class TestDetectBlockTypeFromContent(SimpleTestCase):
+    def test_reads_keywords_and_checkboxes(self):
+        cases = {
+            "TODO x": "todo",
+            "doing x": "doing",
+            "  Done: x": "done",
+            "LATER x": "later",
+            "WONTDO x": "wontdo",
+            "[ ] x": "todo",
+            "[X] x": "done",
+            "☐ x": "todo",
+            "☑ x": "done",
+        }
+        for content, expected in cases.items():
+            with self.subTest(content=content):
+                self.assertEqual(
+                    detect_block_type_from_content(content, "bullet"), expected
+                )
+
+    def test_todo_family_without_marker_goes_back_to_bullet(self):
+        self.assertEqual(detect_block_type_from_content("x", "later"), "bullet")
+
+    def test_word_that_starts_with_keyword_is_not_a_marker(self):
+        self.assertEqual(
+            detect_block_type_from_content("Donegal trip", "bullet"), "bullet"
+        )
+        self.assertEqual(detect_block_type_from_content("todolist", "todo"), "bullet")
+
+    def test_keeps_other_types_and_empty_content(self):
+        self.assertEqual(detect_block_type_from_content("TODO x", "code"), "code")
+        self.assertEqual(detect_block_type_from_content("", "todo"), "todo")

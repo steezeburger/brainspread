@@ -31,11 +31,16 @@ class SetBlockTypeCommand(AbstractBaseCommand):
         user = self.form.cleaned_data["user"]
         new_type: str = self.form.cleaned_data["block_type"]
         old_type = block.block_type
+        from_content = bool(self.form.cleaned_data.get("from_content"))
 
         # A same-type call still normalizes the content prefix (issue
         # #263) — it's how callers with an explicit type keep content
         # and type from drifting. Nothing to write when it's already right.
-        new_content = self._update_content_prefix(block.content, old_type, new_type)
+        new_content = (
+            block.content
+            if from_content
+            else self._update_content_prefix(block.content, old_type, new_type)
+        )
         if old_type == new_type and new_content == block.content:
             return block
 
@@ -48,8 +53,9 @@ class SetBlockTypeCommand(AbstractBaseCommand):
         block.block_type = new_type
         block.save()
 
-        source = self.form.cleaned_data.get("source") or BlockRevision.SOURCE_USER
-        BlockRevisionRepository.record_if_changed(block, previous_snapshot, source)
+        if not from_content:
+            source = self.form.cleaned_data.get("source") or BlockRevision.SOURCE_USER
+            BlockRevisionRepository.record_if_changed(block, previous_snapshot, source)
 
         # Once a block is completed, pending reminders are noise.
         # Stay-skipped on un-complete: user can reschedule manually. We set
