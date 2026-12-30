@@ -76,7 +76,13 @@ window.BlockInfoModal = {
       if (open) {
         this.uuidCopied = false;
         this.cancelEditCompleted();
-        this.$nextTick(() => this.$refs.closeBtn?.focus());
+        // First focusable control (the uuid copy button), per the
+        // WAI-ARIA dialog pattern; esc already covers closing.
+        this.$nextTick(() =>
+          this.$refs.dialog
+            ?.querySelector("button, input, select, textarea, [href]")
+            ?.focus()
+        );
       } else if (this.uuidCopyTimer) {
         clearTimeout(this.uuidCopyTimer);
         this.uuidCopyTimer = null;
@@ -194,7 +200,7 @@ window.BlockInfoModal = {
         @click.self="onBackdropClick"
         tabindex="-1"
       >
-        <div class="app-modal block-info-modal" role="dialog" aria-modal="true" aria-label="Block info">
+        <div ref="dialog" class="app-modal block-info-modal" role="dialog" aria-modal="true" aria-label="Block info">
           <div class="app-modal-header">block info</div>
 
           <dl class="block-info-list">
@@ -297,7 +303,6 @@ window.BlockInfoModal = {
           <div class="app-modal-actions">
             <button
               type="button"
-              ref="closeBtn"
               class="btn btn-primary"
               @click="$emit('close')"
             >close</button>
