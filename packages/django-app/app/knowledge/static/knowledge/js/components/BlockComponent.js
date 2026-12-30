@@ -655,6 +655,9 @@ const BlockComponent = {
     },
     showContextMenu(val) {
       if (val) {
+        // Remember where focus was (typing in this block, or not) before
+        // the menu takes it, so Escape can hand it back.
+        this._contextMenuReturn = window.blockFocus?.capture() || null;
         this.contextMenuFocusedIndex = 0;
         this.$nextTick(() => {
           this.focusContextMenuItem(0);
@@ -1173,11 +1176,22 @@ const BlockComponent = {
       );
     },
 
+    // Back to the block, not the ⋮ button: that button is invisible
+    // unless hovered, and other surfaces (the chat sidebar) hand focus
+    // back to it later, which looked like nothing was selected.
     hideContextMenuAndRestoreFocus() {
+      const snapshot = this._contextMenuReturn;
+      this._contextMenuReturn = null;
       this.hideContextMenu();
+      if (snapshot?.uuid === this.block.uuid) {
+        window.blockFocus.resume(snapshot);
+        return;
+      }
       this.$nextTick(() => {
-        const menuBtn = this.$el?.querySelector(".block-menu");
-        if (menuBtn) menuBtn.focus();
+        const target =
+          this.$el?.querySelector(".block-content-display") ||
+          this.$el?.querySelector(".block-menu");
+        if (target) target.focus();
       });
     },
     getContextMenuItems() {
@@ -1275,11 +1289,7 @@ const BlockComponent = {
           // the context menu would also collapse an open sidebar in the
           // same keypress.
           event.stopPropagation();
-          this.hideContextMenu();
-          this.$nextTick(() => {
-            const menuBtn = this.$el?.querySelector(".block-menu");
-            if (menuBtn) menuBtn.focus();
-          });
+          this.hideContextMenuAndRestoreFocus();
           break;
         case "Home":
           event.preventDefault();

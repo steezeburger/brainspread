@@ -3336,6 +3336,8 @@ const Page = {
     // Plain up/down with nothing focused (e.g. after a modal closed or a
     // click on empty space) picks block navigation back up: the block you
     // were last in, else the first block going down or the last going up.
+    // Focus parked on a block's non-text bits (the ⋮ button, the display
+    // element) enters that block instead.
     resumeBlockNavigationFromArrow(event) {
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
       if (event.defaultPrevented) return;
@@ -3343,12 +3345,28 @@ const Page = {
         return;
       }
       if (this.monitorMode || this.selectionAnchorUuid) return;
-      const active = document.activeElement;
-      if (active && active !== document.body) return;
       if (document.querySelector('[role="dialog"]')) return;
+      const active = document.activeElement;
+      let focusedUuid = null;
+      if (active && active !== document.body) {
+        const tag = active.tagName;
+        if (
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          active.isContentEditable
+        ) {
+          return;
+        }
+        focusedUuid = active
+          .closest?.("[data-block-uuid]")
+          ?.getAttribute("data-block-uuid");
+        if (!focusedUuid) return;
+      }
       const blocks = this.getAllBlocks();
       if (!blocks.length) return;
       const target =
+        (focusedUuid && blocks.find((b) => b.uuid === focusedUuid)) ||
         blocks.find((b) => b.uuid === this.lastEditingBlockUuid) ||
         (event.key === "ArrowDown" ? blocks[0] : blocks[blocks.length - 1]);
       event.preventDefault();
