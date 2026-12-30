@@ -13,6 +13,7 @@ chat's tool set, but both build on the same ``core.llm_tools`` primitive.
 Add new tools by appending to ``REGISTRY`` at the bottom.
 """
 
+from datetime import date
 from typing import Any
 
 from django.core.exceptions import ValidationError
@@ -393,14 +394,23 @@ def _move_block_to_page(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any
 
     page_slug = (args.get("page_slug") or "").strip()
     page_uuid = (args.get("page_uuid") or "").strip()
+    target_date = _date_arg(ctx.user, args.get("target_date"), field="target_date")
     parent_uuid = (args.get("parent_block_uuid") or "").strip()
-    if page_slug and page_uuid:
-        raise ToolError("pass page_slug or page_uuid, not both")
-    if not (page_slug or page_uuid or parent_uuid):
-        raise ToolError("page_slug, page_uuid, or parent_block_uuid is required")
+    if sum(bool(x) for x in (page_slug, page_uuid, target_date)) > 1:
+        raise ToolError("pass only one of page_slug, page_uuid, or target_date")
+    if not (page_slug or page_uuid or target_date or parent_uuid):
+        raise ToolError(
+            "page_slug, page_uuid, target_date, or parent_block_uuid is required"
+        )
 
     target_page = None
-    if page_slug:
+    if target_date:
+        # Same as move_block_to_daily: a daily that doesn't exist yet
+        # (e.g. next Tuesday) is created on the way.
+        target_page, _ = PageRepository.get_or_create_daily_note(
+            ctx.user, date.fromisoformat(target_date)
+        )
+    elif page_slug:
         target_page = PageRepository.get_by_slug(page_slug, user=ctx.user)
         if not target_page:
             raise ToolError(f"no page found with slug {page_slug}")
@@ -832,8 +842,10 @@ REGISTRY = ToolRegistry(
         Tool(
             name="move_block_to_daily",
             description=(
-                "Move a block from its current page to a daily note,"
-                " creating that daily page if it doesn't exist yet."
+                "Shortcut for move_block_to_page with target_date: move a"
+                " block to a daily note, creating that daily page if it"
+                " doesn't exist yet. Prefer move_block_to_page, which can"
+                " also nest under a parent block."
                 " Distinct from schedule_block: scheduling sets a due"
                 " date but leaves the block where it is; this physically"
                 " relocates it so it shows up on the daily. Use for"
@@ -861,16 +873,18 @@ REGISTRY = ToolRegistry(
             name="move_block_to_page",
             description=(
                 "Move a block, with all its children, to another page."
-                " Use for 'move these notes onto the brainspread page' or"
-                " 'file this under the Ideas block on project-x'. Target"
-                " the page by page_slug or page_uuid (find it with"
-                " search_pages). Pass parent_block_uuid to nest the block"
-                " as the last child of a block on that page; without it"
-                " the block lands at the bottom of the page root. Only"
-                " parent_block_uuid is enough, its page is used. Never"
-                " creates pages: create_page first if needed, or use"
-                " move_block_to_daily to move onto a daily that may not"
-                " exist yet (daily slugs are YYYY-MM-DD)."
+                " Use for 'move these notes onto the brainspread page',"
+                " 'file this under the Ideas block on project-x', or"
+                " 'push this to next Tuesday'. Target exactly one of:"
+                " page_slug or page_uuid (find it with search_pages), or"
+                " target_date for a daily note, which is created if it"
+                " doesn't exist yet. Pass parent_block_uuid to nest the"
+                " block as the last child of a block on that page; without"
+                " it the block lands at the bottom of the page root. Only"
+                " parent_block_uuid is enough, its page is used. Other"
+                " pages are never created: create_page first if needed."
+                " Distinct from schedule_block, which sets a due date but"
+                " leaves the block where it is."
             ),
             input_schema={
                 "type": "object",
@@ -878,6 +892,13 @@ REGISTRY = ToolRegistry(
                     "block_uuid": {"type": "string"},
                     "page_slug": {"type": "string"},
                     "page_uuid": {"type": "string"},
+                    "target_date": {
+                        "type": "string",
+                        "description": (
+                            "Daily note to move to. ISO YYYY-MM-DD or"
+                            " relative token ('today', 'tomorrow', '+3d')."
+                        ),
+                    },
                     "parent_block_uuid": {
                         "type": "string",
                         "description": (

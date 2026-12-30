@@ -1031,6 +1031,57 @@ class MCPEndpointTestCase(TestCase):
         body = self._move_to_page({"block_uuid": str(block.uuid)})
         self.assertTrue(body["result"]["isError"])
 
+    def test_move_block_to_page_target_date_creates_future_daily(self):
+        source = PageFactory(user=self.user)
+        block = BlockFactory(user=self.user, page=source)
+        future = (self.user.today() + timedelta(days=9)).isoformat()
+        self.assertIsNone(PageRepository.get_by_slug(future, user=self.user))
+
+        body = self._move_to_page({"block_uuid": str(block.uuid), "target_date": "+9d"})
+        self.assertFalse(body["result"]["isError"], body)
+        block.refresh_from_db()
+        self.assertEqual(block.page.slug, future)
+        self.assertEqual(block.page.page_type, "daily")
+
+    def test_move_block_to_page_target_date_with_parent(self):
+        tomorrow = self.user.today() + timedelta(days=1)
+        daily, _ = PageRepository.get_or_create_daily_note(self.user, tomorrow)
+        parent = BlockFactory(user=self.user, page=daily, content="Errands")
+        block = BlockFactory(user=self.user, page=PageFactory(user=self.user))
+
+        body = self._move_to_page(
+            {
+                "block_uuid": str(block.uuid),
+                "target_date": "tomorrow",
+                "parent_block_uuid": str(parent.uuid),
+            }
+        )
+        self.assertFalse(body["result"]["isError"], body)
+        block.refresh_from_db()
+        self.assertEqual(block.page_id, daily.id)
+        self.assertEqual(block.parent_id, parent.id)
+
+    def test_move_block_to_page_rejects_two_targets(self):
+        block = BlockFactory(user=self.user, page=PageFactory(user=self.user))
+        PageFactory(user=self.user, slug="somewhere")
+        body = self._move_to_page(
+            {
+                "block_uuid": str(block.uuid),
+                "page_slug": "somewhere",
+                "target_date": "tomorrow",
+            }
+        )
+        self.assertTrue(body["result"]["isError"])
+        self.assertIn("only one", body["result"]["content"][0]["text"])
+
+    def test_move_block_to_page_rejects_bad_target_date(self):
+        block = BlockFactory(user=self.user, page=PageFactory(user=self.user))
+        body = self._move_to_page(
+            {"block_uuid": str(block.uuid), "target_date": "someday"}
+        )
+        self.assertTrue(body["result"]["isError"])
+        self.assertIn("target_date", body["result"]["content"][0]["text"])
+
     # --- relative-date parsing ---------------------------------------
 
     def test_schedule_block_accepts_relative_date_token(self):
