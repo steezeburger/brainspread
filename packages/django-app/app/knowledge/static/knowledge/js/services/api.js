@@ -299,10 +299,15 @@ class ApiService {
     });
   }
 
-  async toggleBlockTodo(blockUuid) {
+  // expectedBlockType is the type the caller is showing. The server
+  // skips the toggle and returns the fresh block when it no longer
+  // matches, so a stale tab can't skip a state.
+  async toggleBlockTodo(blockUuid, expectedBlockType) {
+    const body = { block: blockUuid };
+    if (expectedBlockType) body.expected_block_type = expectedBlockType;
     return await this.request("/knowledge/api/blocks/toggle-todo/", {
       method: "POST",
-      body: JSON.stringify({ block: blockUuid }),
+      body: JSON.stringify(body),
     });
   }
 

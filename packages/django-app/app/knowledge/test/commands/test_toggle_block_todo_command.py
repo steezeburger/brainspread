@@ -7,7 +7,8 @@ from django.utils import timezone
 
 from knowledge.commands import ToggleBlockTodoCommand
 from knowledge.forms import ToggleBlockTodoForm
-from knowledge.models import Block, Page
+from knowledge.models import Block, BlockRevision, Page
+from knowledge.test.helpers import BlockFactory
 
 User = get_user_model()
 
@@ -392,3 +393,60 @@ class TestToggleBlockTodoCommand:
 
         assert result.block_type == "wontdo"
         assert result.completed_at is not None
+
+
+@pytest.mark.django_db
+class TestToggleBlockTodoExpectedType:
+    """A stale client sends the type it thinks it's advancing from."""
+
+    def _toggle(self, block: Block, **extra: str) -> Block:
+        form = ToggleBlockTodoForm(
+            {"user": block.user.id, "block": str(block.uuid), **extra}
+        )
+        assert form.is_valid(), form.errors
+        return ToggleBlockTodoCommand(form).execute()
+
+    def test_advances_when_expected_type_matches(self):
+        block = BlockFactory(block_type="todo", content="TODO ship it")
+
+        result = self._toggle(block, expected_block_type="todo")
+
+        assert result.block_type == "doing"
+        block.refresh_from_db()
+        assert block.block_type == "doing"
+
+    def test_returns_fresh_block_unchanged_on_mismatch(self):
+        completed = timezone.now()
+        block = BlockFactory(
+            block_type="done", content="DONE ship it", completed_at=completed
+        )
+        revisions_before = BlockRevision.objects.filter(block=block).count()
+
+        result = self._toggle(block, expected_block_type="todo")
+
+        assert result.block_type == "done"
+        assert result.content == "DONE ship it"
+        block.refresh_from_db()
+        assert block.block_type == "done"
+        assert block.completed_at == completed
+        assert BlockRevision.objects.filter(block=block).count() == revisions_before
+
+    def test_cycles_from_current_type_without_expected_type(self):
+        block = BlockFactory(block_type="done", content="DONE ship it")
+
+        result = self._toggle(block)
+
+        assert result.block_type == "later"
+
+    def test_rejects_unknown_expected_type(self):
+        block = BlockFactory(block_type="todo")
+        form = ToggleBlockTodoForm(
+            {
+                "user": block.user.id,
+                "block": str(block.uuid),
+                "expected_block_type": "nope",
+            }
+        )
+
+        assert not form.is_valid()
+        assert "expected_block_type" in form.errors
