@@ -42,13 +42,20 @@ class ListChatSessionsCommand(AbstractBaseCommand):
         search: str = self.form.cleaned_data.get("search") or ""
         favorites_only: bool = bool(self.form.cleaned_data.get("favorites_only"))
 
-        sessions = ChatSessionRepository.list_for_user(
-            user, search=search, favorites_only=favorites_only
+        sessions = list(
+            ChatSessionRepository.list_for_user(
+                user, search=search, favorites_only=favorites_only
+            )
         )
+        session_ids = [session.id for session in sessions]
+        first_messages = ChatMessageRepository.first_user_messages_for_sessions(
+            session_ids
+        )
+        message_counts = ChatMessageRepository.counts_for_sessions(session_ids)
 
         sessions_data: List[Dict[str, Any]] = []
         for session in sessions:
-            first_message = ChatMessageRepository.first_user_message(session)
+            first_message = first_messages.get(session.id)
             preview = ""
             if first_message and first_message.content:
                 content = self._strip_context_wrapper(first_message.content)
@@ -70,7 +77,7 @@ class ListChatSessionsCommand(AbstractBaseCommand):
                 "preview": preview,
                 "created_at": session.created_at.isoformat(),
                 "modified_at": session.modified_at.isoformat(),
-                "message_count": ChatMessageRepository.count_for_session(session),
+                "message_count": message_counts.get(session.id, 0),
             }
 
             if search:

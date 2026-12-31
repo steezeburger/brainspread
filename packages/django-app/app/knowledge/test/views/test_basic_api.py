@@ -99,9 +99,8 @@ class BasicKnowledgeAPITestCase(TestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertTrue(response.data["success"])
-        # The response contains 'pages', 'blocks', and 'date_range' keys
         self.assertIn("pages", response.data["data"])
-        self.assertIn("blocks", response.data["data"])
+        self.assertIn("date_range", response.data["data"])
 
     def test_api_integration_vs_unit_testing_approach(self):
         """

@@ -1,5 +1,7 @@
 from typing import Any, Dict, List, Optional
 
+from django.db.models import Count
+
 from common.repositories.base_repository import BaseRepository
 from core.models import User
 
@@ -31,10 +33,6 @@ class ChatMessageRepository(BaseRepository):
             return None
 
     @classmethod
-    def first_user_message(cls, session: ChatSession) -> Optional[ChatMessage]:
-        return session.messages.filter(role="user").order_by("created_at").first()
-
-    @classmethod
     def first_content_match_in_session(
         cls, session: ChatSession, search: str
     ) -> Optional[ChatMessage]:
@@ -45,8 +43,27 @@ class ChatMessageRepository(BaseRepository):
         )
 
     @classmethod
-    def count_for_session(cls, session: ChatSession) -> int:
-        return session.messages.count()
+    def first_user_messages_for_sessions(
+        cls, session_ids: List[int]
+    ) -> Dict[int, ChatMessage]:
+        """Each session's earliest user message, in one query (Postgres
+        DISTINCT ON), keyed by session id."""
+        rows = (
+            cls.model._default_manager.filter(session_id__in=session_ids, role="user")
+            .order_by("session_id", "created_at")
+            .distinct("session_id")
+        )
+        return {m.session_id: m for m in rows}
+
+    @classmethod
+    def counts_for_sessions(cls, session_ids: List[int]) -> Dict[int, int]:
+        """Message count per session, in one query."""
+        rows = (
+            cls.model._default_manager.filter(session_id__in=session_ids)
+            .values("session_id")
+            .annotate(n=Count("id"))
+        )
+        return {row["session_id"]: row["n"] for row in rows}
 
     @classmethod
     def mark_streaming_as_error(cls, uuid: str) -> None:
