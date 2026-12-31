@@ -329,17 +329,19 @@ class PageRepository(BaseRepository):
         return cls.get_queryset().filter(user=user).order_by("-modified_at")[:limit]
 
     @classmethod
-    def get_recent_pages(cls, user, limit=7) -> QuerySet:
+    def get_recent_pages(cls, user, limit=7, since=None) -> QuerySet:
         """Get the most recently modified pages that have meaningful content.
 
         Includes pages that have blocks as well as whiteboard pages (whose
         content lives in Page.whiteboard_snapshot as a tldraw snapshot
-        rather than in Block rows).
+        rather than in Block rows). ``since`` drops pages last modified
+        before that datetime.
         """
+        qs = cls.get_queryset().filter(user=user)
+        if since is not None:
+            qs = qs.filter(modified_at__gte=since)
         return (
-            cls.get_queryset()
-            .filter(user=user)
-            .select_related("user")
+            qs.select_related("user")
             .annotate(block_count=Count("blocks", filter=Q(blocks__is_active=True)))
             .filter(Q(block_count__gt=0) | Q(page_type="whiteboard"))
             .order_by("-modified_at")[:limit]

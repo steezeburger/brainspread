@@ -1,10 +1,14 @@
+from datetime import timedelta
+
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
+from knowledge.repositories import PageRepository
 from knowledge.test.helpers import BlockFactory, PageFactory, UserFactory
 
 
@@ -214,3 +218,18 @@ class HistoricalDataQueryCountTestCase(TestCase):
         self.assertEqual(big, small)
         self.assertEqual(len(data["pages"]), 12)
         self.assertTrue(all(len(p["recent_blocks"]) == 3 for p in data["pages"]))
+
+    def test_days_is_a_time_window_and_limit_caps_pages(self):
+        self._add_pages(0, 5)
+        old = PageRepository.get_by_slug("p0", self.user)
+        PageRepository.get_queryset().filter(pk=old.pk).update(
+            modified_at=timezone.now() - timedelta(days=10)
+        )
+
+        response = self.client.get("/knowledge/api/historical/?days_back=7")
+        slugs = {p["slug"] for p in response.data["data"]["pages"]}
+        self.assertNotIn("p0", slugs)
+        self.assertEqual(len(slugs), 4)
+
+        response = self.client.get("/knowledge/api/historical/?days_back=30&limit=2")
+        self.assertEqual(len(response.data["data"]["pages"]), 2)

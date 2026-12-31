@@ -21,13 +21,17 @@ class GetHistoricalDataCommand(AbstractBaseCommand):
         """Execute the command and return historical data"""
         super().execute()
 
-        days_back = self.form.cleaned_data.get("days_back", 30)
+        days_back = self.form.cleaned_data.get("days_back") or 30
+        limit = self.form.cleaned_data.get("limit") or 50
         user = self.form.cleaned_data.get("user")
 
         end_date = timezone.now()
         start_date = end_date - timedelta(days=days_back)
 
-        pages = list(PageRepository.get_recent_pages(user=user, limit=days_back))
+        # Days is the time window, limit caps how many pages come back.
+        pages = list(
+            PageRepository.get_recent_pages(user=user, limit=limit, since=start_date)
+        )
         recent_blocks = BlockRepository.get_recent_blocks_for_pages(
             [page.id for page in pages], 3
         )
