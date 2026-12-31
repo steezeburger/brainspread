@@ -1,4 +1,6 @@
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
@@ -129,3 +131,53 @@ class DeletedNestedBlockDropsFromPageApiTestCase(TestCase):
         )
         child_uuids = {c["uuid"] for c in parent_data["children"]}
         self.assertNotIn(str(self.child.uuid), child_uuids)
+
+
+class GetPageWithBlocksQueryCountTestCase(TestCase):
+    """Loading a page must not cost queries per block: the tree is loaded a
+    depth level at a time, so query count tracks nesting depth, not size."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = UserFactory(email="perf@example.com")
+        cls.page = PageFactory(user=cls.user, title="Big", slug="big")
+        cls.tag_page = PageFactory(user=cls.user, title="Tag", slug="tag")
+
+    def setUp(self):
+        self.client = APIClient()
+        token = Token.objects.create(user=self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+
+    def _grow(self, roots):
+        start = getattr(self, "_roots", 0)
+        self._roots = start + roots
+        for i in range(start, start + roots):
+            root = BlockFactory(user=self.user, page=self.page, order=i)
+            root.pages.add(self.tag_page)
+            for j in range(2):
+                child = BlockFactory(
+                    user=self.user, page=self.page, parent=root, order=j
+                )
+                BlockFactory(user=self.user, page=self.page, parent=child, order=0)
+
+    def _count(self, slug):
+        with CaptureQueriesContext(connection) as ctx:
+            response = self.client.get(f"/knowledge/api/page/?slug={slug}")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return len(ctx.captured_queries), response.data["data"]
+
+    def test_query_count_does_not_grow_with_block_count(self):
+        self._grow(2)
+        small_direct, _ = self._count("big")
+        small_refs, _ = self._count("tag")
+
+        self._grow(20)
+        big_direct, data = self._count("big")
+        big_refs, tag_data = self._count("tag")
+
+        self.assertEqual(len(data["direct_blocks"]), 22)
+        self.assertEqual(len(data["direct_blocks"][0]["children"]), 2)
+        self.assertEqual(len(data["direct_blocks"][0]["children"][0]["children"]), 1)
+        self.assertEqual(len(tag_data["referenced_blocks"]), 22)
+        self.assertEqual(big_direct, small_direct)
+        self.assertEqual(big_refs, small_refs)
