@@ -54,7 +54,7 @@ class BlockRepository(BaseRepository):
         return (
             cls.get_queryset()
             .filter(page=page, parent=None)
-            .select_related("user")
+            .select_related("user", "page", "asset")
             .prefetch_related("reminders", "pages")
             .order_by("order")
         )
@@ -81,7 +81,7 @@ class BlockRepository(BaseRepository):
             cls.get_queryset()
             .filter(pages=page)
             .exclude(page=page)
-            .select_related("user", "page", "asset")
+            .select_related("user", "page", "asset", "parent")
             .prefetch_related("reminders", "pages")
         )
         if order_by:
@@ -165,17 +165,48 @@ class BlockRepository(BaseRepository):
     @classmethod
     def get_tree_dict(cls, block: Block, include_page_context: bool = False) -> dict:
         """Serialize ``block`` plus its active descendant subtree as a
-        nested dict, recursing through get_child_blocks() so a
-        soft-deleted child never appears in the tree (see #122 follow-up
-        — the model-level to_dict_with_children() this replaced went
-        through the raw, unfiltered `children` reverse-FK manager
-        instead)."""
-        data = block.to_dict(include_page_context=include_page_context)
-        data["children"] = [
-            cls.get_tree_dict(child, include_page_context=include_page_context)
-            for child in cls.get_child_blocks(block)
-        ]
-        return data
+        nested dict. See get_tree_dicts()."""
+        return cls.get_tree_dicts([block], include_page_context)[0]
+
+    @classmethod
+    def get_tree_dicts(
+        cls, roots: Iterable[Block], include_page_context: bool = False
+    ) -> List[dict]:
+        """Serialize each root plus its active descendant subtree as nested
+        dicts. Descendants go through get_queryset() so a soft-deleted
+        child never appears (see #122 follow-up).
+
+        Loads descendants one depth level at a time for all roots at once,
+        with everything to_dict() touches joined or prefetched, so a page
+        costs a few queries per level instead of several per block.
+        """
+        roots = list(roots)
+        children_of: Dict[int, List[Block]] = {}
+        frontier = {b.id: b for b in roots}
+        while frontier:
+            level = list(
+                cls.get_queryset()
+                .filter(parent_id__in=list(frontier))
+                .select_related("user", "page", "asset")
+                .prefetch_related("reminders", "pages")
+                .order_by("order")
+            )
+            next_frontier: Dict[int, Block] = {}
+            for child in level:
+                parent = frontier[child.parent_id]
+                # to_dict() reads child.parent.uuid; reuse the loaded
+                # parent instead of a query per child.
+                Block.parent.field.set_cached_value(child, parent)
+                children_of.setdefault(parent.id, []).append(child)
+                next_frontier[child.id] = child
+            frontier = next_frontier
+
+        def build(block: Block) -> dict:
+            data = block.to_dict(include_page_context=include_page_context)
+            data["children"] = [build(c) for c in children_of.get(block.id, [])]
+            return data
+
+        return [build(root) for root in roots]
 
     @classmethod
     def get_blocks_by_type(cls, user, block_type: str) -> QuerySet:

@@ -339,7 +339,7 @@ def _get_page(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     page, direct, refs, _embeds = GetPageWithBlocksCommand(form).execute()
     return {
         "page": page.to_dict(),
-        "direct_blocks": [BlockRepository.get_tree_dict(b) for b in direct],
+        "direct_blocks": BlockRepository.get_tree_dicts(direct),
         "referenced_blocks": [b.to_dict(include_page_context=True) for b in refs],
     }
 

@@ -621,15 +621,10 @@ def get_tag_content(request, tag_name):
             )
 
         # Format the response data
-        direct_blocks_data = []
-        for block in result["direct_blocks"]:
-            direct_blocks_data.append(BlockRepository.get_tree_dict(block))
-
-        referenced_blocks_data = []
-        for block in result["referenced_blocks"]:
-            referenced_blocks_data.append(
-                BlockRepository.get_tree_dict(block, include_page_context=True)
-            )
+        direct_blocks_data = BlockRepository.get_tree_dicts(result["direct_blocks"])
+        referenced_blocks_data = BlockRepository.get_tree_dicts(
+            result["referenced_blocks"], include_page_context=True
+        )
 
         pages_data = []
         for page in result["pages"]:
@@ -1112,13 +1107,10 @@ def get_page_with_blocks(request):
 
             page_with_blocks_data = PageWithBlocksData(
                 page=page.to_dict(),
-                direct_blocks=[
-                    BlockRepository.get_tree_dict(block) for block in direct_blocks
-                ],
-                referenced_blocks=[
-                    BlockRepository.get_tree_dict(block, include_page_context=True)
-                    for block in referenced_blocks
-                ],
+                direct_blocks=BlockRepository.get_tree_dicts(direct_blocks),
+                referenced_blocks=BlockRepository.get_tree_dicts(
+                    referenced_blocks, include_page_context=True
+                ),
                 embedded_views=[embed.to_dict() for embed in embedded_views],
             )
 
