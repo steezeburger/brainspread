@@ -1,10 +1,14 @@
+from datetime import timedelta
+
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
+from knowledge.repositories import PageRepository
 from knowledge.test.helpers import BlockFactory, PageFactory, UserFactory
 
 
@@ -181,3 +185,51 @@ class GetPageWithBlocksQueryCountTestCase(TestCase):
         self.assertEqual(len(tag_data["referenced_blocks"]), 22)
         self.assertEqual(big_direct, small_direct)
         self.assertEqual(big_refs, small_refs)
+
+
+class HistoricalDataQueryCountTestCase(TestCase):
+    """The left nav's recent pages list loads on every page; its block
+    previews must not cost queries per page."""
+
+    def setUp(self):
+        self.user = UserFactory(email="hist@example.com")
+        self.client = APIClient()
+        token = Token.objects.create(user=self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+
+    def _add_pages(self, start, n):
+        for i in range(start, start + n):
+            page = PageFactory(user=self.user, title=f"p{i}", slug=f"p{i}")
+            for j in range(4):
+                BlockFactory(user=self.user, page=page, order=j)
+
+    def _count(self):
+        with CaptureQueriesContext(connection) as ctx:
+            response = self.client.get("/knowledge/api/historical/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return len(ctx.captured_queries), response.data["data"]
+
+    def test_query_count_does_not_grow_with_pages(self):
+        self._add_pages(0, 2)
+        small, _ = self._count()
+        self._add_pages(2, 10)
+        big, data = self._count()
+
+        self.assertEqual(big, small)
+        self.assertEqual(len(data["pages"]), 12)
+        self.assertTrue(all(len(p["recent_blocks"]) == 3 for p in data["pages"]))
+
+    def test_days_is_a_time_window_and_limit_caps_pages(self):
+        self._add_pages(0, 5)
+        old = PageRepository.get_by_slug("p0", self.user)
+        PageRepository.get_queryset().filter(pk=old.pk).update(
+            modified_at=timezone.now() - timedelta(days=10)
+        )
+
+        response = self.client.get("/knowledge/api/historical/?days_back=7")
+        slugs = {p["slug"] for p in response.data["data"]["pages"]}
+        self.assertNotIn("p0", slugs)
+        self.assertEqual(len(slugs), 4)
+
+        response = self.client.get("/knowledge/api/historical/?days_back=30&limit=2")
+        self.assertEqual(len(response.data["data"]["pages"]), 2)

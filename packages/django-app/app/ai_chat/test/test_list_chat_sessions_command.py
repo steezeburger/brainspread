@@ -1,4 +1,6 @@
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 
 from ai_chat.commands.list_chat_sessions_command import ListChatSessionsCommand
 from ai_chat.forms import ListChatSessionsForm
@@ -178,3 +180,33 @@ class TestListChatSessionsCommand(TestCase):
         preview = by_uuid[str(wrapped.uuid)]["preview"]
         self.assertEqual(preview, "Help me plan dinner")
         self.assertNotIn("Context from my notes", preview)
+
+
+class TestListChatSessionsQueryCount(TestCase):
+    """The history list loads on every page; it must not cost queries per
+    session for previews and message counts."""
+
+    def _run(self, user):
+        form = ListChatSessionsForm({"user": user.id, "search": ""})
+        self.assertTrue(form.is_valid(), form.errors)
+        with CaptureQueriesContext(connection) as ctx:
+            data = ListChatSessionsCommand(form).execute()
+        return len(ctx.captured_queries), data
+
+    def _add_sessions(self, user, n):
+        for i in range(n):
+            session = ChatSessionFactory(user=user, title="")
+            ChatMessageFactory(session=session, role="user", content=f"q {i}")
+            ChatMessageFactory(session=session, role="assistant", content="a")
+
+    def test_query_count_does_not_grow_with_sessions(self):
+        user = UserFactory()
+        self._add_sessions(user, 2)
+        small, _ = self._run(user)
+        self._add_sessions(user, 15)
+        big, data = self._run(user)
+
+        self.assertEqual(big, small)
+        self.assertEqual(len(data), 17)
+        self.assertTrue(all(entry["message_count"] == 2 for entry in data))
+        self.assertTrue(all(entry["preview"].startswith("q ") for entry in data))

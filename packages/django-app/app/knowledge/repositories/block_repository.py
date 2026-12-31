@@ -4,8 +4,8 @@ from operator import attrgetter
 from typing import Any, Dict, Iterable, List, Optional
 
 from django.db import transaction
-from django.db.models import Count, F, Max, Q, QuerySet
-from django.db.models.functions import TruncDate
+from django.db.models import Count, F, Max, Q, QuerySet, Window
+from django.db.models.functions import RowNumber, TruncDate
 
 from common.repositories.base_repository import BaseRepository
 
@@ -399,19 +399,31 @@ class BlockRepository(BaseRepository):
             return False
 
     @classmethod
-    def get_blocks_by_date_range(cls, user, start_date, end_date, limit=50) -> QuerySet:
-        """Get blocks modified within the specified date range"""
-        return (
+    def get_recent_blocks_for_pages(
+        cls, page_ids: Iterable[int], limit: int = 3
+    ) -> Dict[int, List[Block]]:
+        """The ``limit`` most recently modified blocks of each page, keyed
+        by page id, newest first. One query for all pages (a row_number
+        window per page) with what to_dict() reads joined or prefetched."""
+        rows = (
             cls.get_queryset()
-            .filter(user=user, modified_at__gte=start_date, modified_at__lte=end_date)
-            .select_related("page")
-            .order_by("-modified_at")[:limit]
+            .filter(page_id__in=list(page_ids))
+            .annotate(
+                recent_rank=Window(
+                    expression=RowNumber(),
+                    partition_by=[F("page_id")],
+                    order_by=F("modified_at").desc(),
+                )
+            )
+            .filter(recent_rank__lte=limit)
+            .select_related("user", "page", "asset", "parent")
+            .prefetch_related("reminders", "pages")
+            .order_by("page_id", "-modified_at")
         )
-
-    @classmethod
-    def get_recent_blocks_for_page(cls, page: Page, limit=3) -> QuerySet:
-        """Get recent blocks for a specific page"""
-        return cls.get_queryset().filter(page=page).order_by("-modified_at")[:limit]
+        by_page: Dict[int, List[Block]] = {}
+        for block in rows:
+            by_page.setdefault(block.page_id, []).append(block)
+        return by_page
 
     @classmethod
     def get_undone_todos(cls, user) -> QuerySet:
